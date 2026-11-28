@@ -119,35 +119,31 @@ describe("registry-driven sidebar", () => {
     expect(await screen.findByRole("link", { name: "Files" })).toHaveAttribute("href", "/cases/case-1/files");
   });
 
-  it("renders the fixed Investigation group untouched, including Artifact Views", async () => {
+  it("groups the views under Case, Explore, Activity and Report", async () => {
     getCaseCapabilitiesMock.mockResolvedValue(registry());
     renderSidebar();
-
-    const investigation = screen.getByText("Investigation").closest("section")!;
-    for (const label of ["Overview", "Evidence", "Host Information", "Search", "Artifact Views", "Timeline", "Incident Timeline", "Detections", "Findings", "Reports"]) {
-      expect(within(investigation).getByRole("link", { name: label })).toBeInTheDocument();
-    }
-    expect(within(investigation).getByRole("link", { name: "Artifact Views" })).toHaveAttribute("href", "/cases/case-1/artifacts");
-    expect(screen.queryByText("Technical Tools")).not.toBeInTheDocument();
+    const labels = (title: string) => within(screen.getByTestId(`sidebar-section-${title}`)).getAllByRole("link").map((link) => link.textContent);
+    await screen.findByTestId("sidebar-section-case");
+    expect(labels("case")).toEqual(["Overview", "Evidence", "Host Information"]);
+    expect(labels("explore")).toEqual(["Search", "Timeline", "Artifact Views", "Source Tables"]);
+    expect(labels("activity")).toEqual(["Command History", "Lateral Movement"]);
+    expect(labels("report")).toEqual(["Incident Timeline", "Detections", "Findings", "Reports"]);
+    expect(screen.getByRole("link", { name: "Artifact Views" })).toHaveAttribute("href", "/cases/case-1/artifacts");
   });
 
-  it("lists every view in one flat list, with no Investigation Surfaces section", async () => {
+  it("puts the evidence-specific views in Activity, in a fixed order", async () => {
     getCaseCapabilitiesMock.mockResolvedValue(registry([
       workbench({ id: "memory", label: "Memory", kind: "evidence_domain", icon: "cpu", overview_route: "/cases/case-1/m" }),
       workbench({ id: "windows", label: "Windows", icon: "hard-drive", overview_route: "/cases/case-1/w" }),
       workbench({ id: "linux", label: "Linux", icon: "shield-check", overview_route: "/cases/case-1/l" }),
     ]));
     renderSidebar();
-
-    const investigation = screen.getByText("Investigation").closest("section")!;
-    await within(investigation).findByRole("link", { name: "Memory" });
-    const labels = within(investigation).getAllByRole("link").map((link) => link.textContent);
-    expect(labels).toEqual([
-      "Overview", "Evidence", "Host Information", "Search", "Artifact Views", "Source Tables", "Command History", "Execution Stories",
-      "Linux Authentication", "File Listing (bodyfile)", "Lateral Movement", "Memory", "Timeline", "Incident Timeline", "Detections", "Findings", "Reports",
+    const activity = await screen.findByTestId("sidebar-section-activity");
+    await within(activity).findByRole("link", { name: "Memory" });
+    expect(within(activity).getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Command History", "Execution Stories", "Linux Authentication", "Lateral Movement", "Memory",
     ]);
     expect(screen.queryByText("Investigation Surfaces")).not.toBeInTheDocument();
-    expect(screen.queryByTestId(/^surface-/)).not.toBeInTheDocument();
   });
 
   it("links straight to the evidence-specific views", async () => {
@@ -163,13 +159,17 @@ describe("registry-driven sidebar", () => {
     expect(screen.getByRole("link", { name: "Linux Authentication" })).toHaveAttribute("href", "/cases/case-1/l/access/authentication");
   });
 
-  it("links to macOS file changes only when the case has macOS evidence", async () => {
-    getCaseCapabilitiesMock.mockResolvedValue(registry([workbench({ id: "macos", label: "macOS", icon: "laptop", overview_route: "/cases/case-1/mac" })]));
-    renderSidebar();
-
-    expect(await screen.findByRole("link", { name: "File Changes (FSEvents)" })).toHaveAttribute("href", "/cases/case-1/mac/filesystem/fsevents");
-    expect(screen.getByRole("link", { name: "File Listing (bodyfile)" })).toHaveAttribute("href", "/cases/case-1/files/bodyfile");
-    expect(screen.queryByRole("link", { name: "Linux Authentication" })).not.toBeInTheDocument();
+  it("has one Files entry for every file view, opening the first the case has and active on all of them", async () => {
+    const capability = (id: string, readiness: string) => ({ id, visible: true, readiness });
+    getCaseCapabilitiesMock.mockResolvedValue({
+      ...registry([workbench({ id: "macos", label: "macOS", icon: "laptop", overview_route: "/cases/case-1/mac" })]),
+      capabilities: [capability("macos.filesystem.bodyfile", "on_demand"), capability("macos.filesystem.fsevents", "on_demand")],
+    });
+    renderSidebar("/cases/case-1/mac/filesystem/fsevents");
+    const files = await screen.findByRole("link", { name: "Files" });
+    expect(files).toHaveAttribute("href", "/cases/case-1/files/bodyfile");
+    expect(files.className).toContain("text-accent");
+    expect(screen.queryByRole("link", { name: /FSEvents|bodyfile/ })).not.toBeInTheDocument();
   });
 
   it("shows only the views the case has evidence for", async () => {
@@ -216,8 +216,7 @@ describe("registry-driven sidebar", () => {
   it("renders an empty registry with only the views every case has", async () => {
     getCaseCapabilitiesMock.mockResolvedValue(registry());
     renderSidebar();
-    await screen.findByText("Investigation");
-    expect(screen.getByRole("link", { name: "Artifact Views" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Artifact Views" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Memory" })).not.toBeInTheDocument();
   });
 

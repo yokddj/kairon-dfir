@@ -8,6 +8,7 @@ import EmptyState from "../components/EmptyState";
 import { useActiveCase } from "../context/ActiveCaseContext";
 import { browsableKind, isBrowsableEvidence } from "../lib/browsableEvidence";
 import { diskFilesRoute } from "../lib/canonicalRoutes";
+import FileSourceTabs from "../components/FileSourceTabs";
 
 /** Every evidence of the case whose files can be browsed, by host. With a
  * single one there is nothing to choose: it opens the file explorer. */
@@ -46,6 +47,7 @@ export default function CaseFilesPage() {
 
   return (
     <div className="space-y-6">
+      <FileSourceTabs caseId={caseId} />
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
         <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Files</p>
         <h2 className="mt-2 text-3xl font-semibold">Browse evidence files</h2>

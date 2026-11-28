@@ -6,6 +6,7 @@ import { FolderTree } from "lucide-react";
 
 import { api, type DiskFileEntry, type DiskFileStatus, type DiskFileVolume } from "../api/client";
 import { formatBytes } from "../lib/evidenceDetailFormatting";
+import FileSourceTabs from "../components/FileSourceTabs";
 
 const STATUS_LABEL: Record<DiskFileStatus, string> = {
   allocated: "",
@@ -161,6 +162,7 @@ export default function DiskFilesPage() {
 
   return (
     <div className="space-y-5">
+      <FileSourceTabs caseId={caseId} />
       <section className="rounded-[28px] border border-line bg-panel p-6 shadow-panel">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
