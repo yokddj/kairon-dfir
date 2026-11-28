@@ -153,6 +153,8 @@ type Props = {
   onCreateFinding?: (item: Record<string, unknown>) => void;
   onAroundEvent?: (item: Record<string, unknown>, windowMs: number) => void;
   onViewFileHistory?: (item: Record<string, unknown>) => void;
+  /** Opens the page's own detail panel (Search: markings, related activity). */
+  onOpenDetails?: (item: Record<string, unknown>) => void;
   onFilterField?: (field: string, value: string) => void;
   onExcludeField?: (field: string, value: string) => void;
 };
@@ -888,7 +890,7 @@ const DEFAULT_EVENT_COLUMN_WIDTHS: Record<string, number> = {
   process_name: 180,
 };
 
-export default function EventTable({ items, view = "generic", sortBy, sortOrder, onSortChange, selectedIds = [], onToggleSelect, onViewProcessTree, onCreateFinding, onAroundEvent, onViewFileHistory, onFilterField, onExcludeField }: Props) {
+export default function EventTable({ items, view = "generic", sortBy, sortOrder, onSortChange, selectedIds = [], onToggleSelect, onViewProcessTree, onCreateFinding, onAroundEvent, onViewFileHistory, onOpenDetails, onFilterField, onExcludeField }: Props) {
   const { effectiveTimezone } = useTimezonePreference();
   const [openId, setOpenId] = useState<string | null>(null);
   const [showColumnChooser, setShowColumnChooser] = useState(false);
@@ -1122,6 +1124,7 @@ export default function EventTable({ items, view = "generic", sortBy, sortOrder,
                             {keyEntity && keyEntity !== "-" ? <button type="button" onClick={() => void copyToClipboard(keyEntity)} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">Copy key entity</button> : null}
                             {file.sha256 ? <button type="button" onClick={() => void copyToClipboard(String(file.sha256))} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">Copy hash</button> : null}
                             {item.event_id ? <button type="button" onClick={() => void copyToClipboard(String(item.event_id))} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">Copy event id</button> : null}
+                            {onOpenDetails ? <button type="button" onClick={() => onOpenDetails(item)} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">Open details</button> : null}
                             {onCreateFinding ? <button type="button" onClick={() => onCreateFinding(item)} className="rounded-xl border border-accent/40 bg-accent/10 px-3 py-2 text-xs text-accent">Create finding from this</button> : null}
                             {onViewProcessTree && hasProcessTreeContext(item) ? <button type="button" onClick={() => onViewProcessTree(item)} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">View process tree</button> : null}
                             {onViewFileHistory && view === "mft" && file.path ? <button type="button" onClick={() => onViewFileHistory(item)} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">View file history</button> : null}

@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
+import { artifactTypeSearchValues } from "./lib/artifactRegistry";
 import { api } from "./api/client";
 import Layout from "./components/Layout";
 import NoActiveCaseState from "./components/NoActiveCaseState";
@@ -41,7 +42,6 @@ const TimelinePage = lazy(() => import("./pages/TimelinePage"));
 const CaseReportsPage = lazy(() => import("./pages/CaseReportsPage"));
 const EvidenceDetail = lazy(() => import("./pages/EvidenceDetail"));
 const Search = lazy(() => import("./pages/Search"));
-const ArtifactExplorer = lazy(() => import("./pages/ArtifactExplorer"));
 const SourceTablesPage = lazy(() => import("./pages/SourceTablesPage"));
 const Siem = lazy(() => import("./pages/Siem"));
 const ActivityPage = lazy(() => import("./pages/ActivityPage"));
@@ -82,6 +82,19 @@ function LegacyCaseParamRedirect({ suffix, fallback = "/cases", preserveQuery = 
   const location = useLocation();
   if (!caseId) return <Navigate to={fallback} replace />;
   return <Navigate to={preserveQuery ? appendSearch(`/cases/${caseId}${suffix}`, location.search) : `/cases/${caseId}${suffix}`} replace />;
+}
+
+// Artifact Views merged into Search: its links land on Search with the same artifact type, whose
+// indexed values Search filters by (a view id like "evtx" is indexed as "windows_event").
+function ArtifactViewsRedirect() {
+  const { caseId = "" } = useParams();
+  const location = useLocation();
+  if (!caseId) return <Navigate to="/cases" replace />;
+  const params = new URLSearchParams(location.search);
+  const artifactType = params.get("artifact_type");
+  if (artifactType) params.set("artifact_type", artifactTypeSearchValues(artifactType).join(","));
+  const query = params.toString();
+  return <Navigate to={`/cases/${caseId}/search${query ? `?${query}` : ""}`} replace />;
 }
 
 function ActiveCaseCanonicalRedirect({ suffix }: { suffix: string }) {
@@ -176,7 +189,7 @@ export default function App() {
                         <Route path="/cases/:caseId/mac/execution/command-history" element={<CommandHistoryPage />} />
                         <Route path="/cases/:caseId/mac/filesystem/fsevents" element={<FseventsPage />} />
                         <Route path="/cases/:caseId/files/bodyfile" element={<BodyfilePage />} />
-                        <Route path="/cases/:caseId/artifacts" element={<ArtifactExplorer />} />
+                        <Route path="/cases/:caseId/artifacts" element={<ArtifactViewsRedirect />} />
                         <Route path="/cases/:caseId/tables" element={<SourceTablesPage />} />
                         <Route path="/cases/:caseId/tables/:tableId" element={<SourceTablesPage />} />
                         <Route path="/cases/:caseId/incident-timeline" element={<IncidentTimelinePage />} />

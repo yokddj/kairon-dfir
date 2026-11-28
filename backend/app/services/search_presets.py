@@ -113,9 +113,9 @@ PRESETS: list[dict[str, Any]] = [
 ]
 
 
-def _terms(client: Any, index: str, fields: list[str], size: int = 500) -> set[str]:
-    """Every value the case holds for any of the fields; a field that is not mapped adds nothing."""
-    values: set[str] = set()
+def _terms(client: Any, index: str, fields: list[str], size: int = 500) -> dict[str, int]:
+    """Every value the case holds for any of the fields, with its count; an unmapped field adds nothing."""
+    values: dict[str, int] = {}
     for field in fields:
         # The index is the case's own, so every document in it belongs to the case. A field that is
         # text in an older index cannot be aggregated: it simply adds nothing.
@@ -124,16 +124,19 @@ def _terms(client: Any, index: str, fields: list[str], size: int = 500) -> set[s
         except Exception:  # noqa: BLE001 - one unaggregatable field must not hide the catalogue
             continue
         buckets = ((response.get("aggregations") or {}).get("values") or {}).get("buckets") or []
-        values.update(str(bucket.get("key")) for bucket in buckets if bucket.get("key") not in (None, ""))
+        for bucket in buckets:
+            if bucket.get("key") not in (None, ""):
+                values[str(bucket["key"])] = values.get(str(bucket["key"]), 0) + int(bucket.get("doc_count") or 0)
     return values
 
 
-def _memory_families(client: Any, case_id: str) -> set[str]:
+def _memory_families(client: Any, case_id: str) -> dict[str, int]:
+    """Memory families with rows in the case, and how many (families sharing a document share its count)."""
     index = get_memory_index(case_id)
     if not index_exists(client, index):
-        return set()
+        return {}
     document_types = _terms(client, index, ["document_type", "document_type.keyword"], size=100)
-    return {name for name, spec in FAMILY_SPECS.items() if spec.document_type in document_types}
+    return {name: document_types[spec.document_type] for name, spec in FAMILY_SPECS.items() if spec.document_type in document_types}
 
 
 def case_presets(db: Session, case_id: str) -> dict[str, Any]:
@@ -154,12 +157,12 @@ def case_presets(db: Session, case_id: str) -> dict[str, Any]:
         if preset["source"] == "memory":
             if not has_memory:
                 reason = "Needs a memory image in this case"
-            elif needs["memory_family"] and not set(needs["memory_family"]) & memory_families:
+            elif needs["memory_family"] and not set(needs["memory_family"]) & memory_families.keys():
                 reason = "Not extracted from the memory image yet"
         elif not has_disk:
             reason = "Needs disk evidence"
         elif needs["artifact_type"] or needs["event_type"]:
-            found = set(needs["artifact_type"]) & artifact_types or set(needs["event_type"]) & event_types
+            found = set(needs["artifact_type"]) & artifact_types.keys() or set(needs["event_type"]) & event_types.keys()
             if not found:
                 reason = "Not collected in this case"
         items.append({key: value for key, value in preset.items() if key != "needs"} | {"available": reason is None, "reason": reason})
@@ -171,5 +174,6 @@ def case_presets(db: Session, case_id: str) -> dict[str, Any]:
         "case_id": case_id,
         "platforms": sorted(platforms),
         "sources": [name for name, present in (("disk", has_disk), ("memory", has_memory)) if present],
+        "memory_families": memory_families,
         "items": items,
     }

@@ -7,7 +7,7 @@ import Search from "./Search";
 
 const searchCaseMock = vi.fn();
 const searchFacetsMock = vi.fn();
-const getSearchQuickFiltersMock = vi.fn();
+const getSearchPresetsMock = vi.fn();
 const searchAroundEventMock = vi.fn();
 const searchRelatedToFindingMock = vi.fn();
 const getEventContextMock = vi.fn();
@@ -21,7 +21,7 @@ vi.mock("../api/client", () => ({
   api: {
     searchCase: (...args: unknown[]) => searchCaseMock(...args),
     searchFacets: (...args: unknown[]) => searchFacetsMock(...args),
-    getSearchQuickFilters: (...args: unknown[]) => getSearchQuickFiltersMock(...args),
+    getSearchPresets: (...args: unknown[]) => getSearchPresetsMock(...args),
     searchAroundEvent: (...args: unknown[]) => searchAroundEventMock(...args),
     searchRelatedToFinding: (...args: unknown[]) => searchRelatedToFindingMock(...args),
     getEventContext: (...args: unknown[]) => getEventContextMock(...args),
@@ -68,6 +68,13 @@ function renderPage(initialEntries = ["/search"]) {
       </QueryClientProvider>
     </MemoryRouter>,
   );
+}
+
+/** Opens the predefined searches and runs the one with this label. */
+async function pickPreset(label: string) {
+  await userEvent.click(await screen.findByRole("button", { name: /Predefined searches/i }));
+  const drawer = await screen.findByTestId("search-presets-drawer");
+  await userEvent.click(within(drawer).getByText(label).closest("button")!);
 }
 
 function searchPath(params: Record<string, string>) {
@@ -187,7 +194,7 @@ describe("Search page", () => {
     window.localStorage.clear();
     searchCaseMock.mockReset();
     searchFacetsMock.mockReset();
-    getSearchQuickFiltersMock.mockReset();
+    getSearchPresetsMock.mockReset();
     searchAroundEventMock.mockReset();
     searchRelatedToFindingMock.mockReset();
     getEventContextMock.mockReset();
@@ -236,13 +243,18 @@ describe("Search page", () => {
       "user.name": { dfir: 53 },
       evidence_id: { "ev-1": 53 },
     });
-    getSearchQuickFiltersMock.mockResolvedValue({
+    const preset = (id: string, label: string, group: string, params: Record<string, unknown>) => ({ id, label, group, params, os: ["windows"], source: "disk", description: `${label} description`, available: true, reason: null });
+    getSearchPresetsMock.mockResolvedValue({
       case_id: "case-1",
+      platforms: ["windows"],
+      sources: ["disk"],
+      memory_families: {},
       items: [
-        { id: "high_risk", label: "High risk events", params: { scope: "events", risk_min: 70 } },
-        { id: "powershell_activity", label: "PowerShell activity", params: { scope: "events", process_name: "powershell.exe" } },
-        { id: "downloads", label: "Downloads", params: { scope: "events", event_type: ["file_downloaded", "bits_job_transferred"] } },
-        { id: "pwsh_or", label: "PowerShell logs or processes", params: { scope: "events", q: "artifact.type:powershell OR process.name:powershell.exe" } },
+        preset("high_risk", "High risk events", "Triage", { scope: "events", risk_min: 70 }),
+        preset("powershell_activity", "PowerShell activity", "Execution", { scope: "events", process_name: "powershell.exe" }),
+        preset("downloads", "Downloads", "Browsers & downloads", { scope: "events", event_type: ["file_downloaded", "bits_job_transferred"] }),
+        preset("pwsh_or", "PowerShell logs or processes", "Execution", { scope: "events", q: "artifact.type:powershell OR process.name:powershell.exe" }),
+        { ...preset("usb", "USB devices", "Devices & cloud", { scope: "events", artifact_type: ["usb"] }), available: false, reason: "Not collected in this case" },
       ],
     });
     searchAroundEventMock.mockResolvedValue(baseResponse);
@@ -265,7 +277,7 @@ describe("Search page", () => {
     expect(screen.getByRole("button", { name: /toggle facets/i })).toBeInTheDocument();
     expect(screen.queryByTestId("facets-panel")).not.toBeInTheDocument();
     expect(screen.queryByTestId("search-detail-panel")).not.toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: /High risk events/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Predefined searches/i })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /^Artifact type$/i })).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /^Parser$/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/^Source file$/i)).toBeInTheDocument();
@@ -288,7 +300,7 @@ describe("Search page", () => {
 
   it("shows evidence-prefiltered chips and lets parser/source_file filters flow into the request", async () => {
     renderPage(["/search?evidence_id=ev-1&artifact_type=browser&parser=browser_chromium_history&source_file=History"]);
-    await screen.findByTestId("results-table");
+    await screen.findByTestId("typed-results-table");
     expect(searchCaseMock).toHaveBeenLastCalledWith(
       "case-1",
       expect.objectContaining({
@@ -385,7 +397,7 @@ describe("Search page", () => {
 
   it("supports advanced backend filters without changing default Search behavior", async () => {
     renderPage(["/search?artifact_type=amcache&backend_variant=advanced&parser_backend=amcacheparser_csv"]);
-    await screen.findByTestId("results-table");
+    await screen.findByTestId("typed-results-table");
     expect(searchCaseMock).toHaveBeenLastCalledWith(
       "case-1",
       expect.objectContaining({
@@ -403,7 +415,7 @@ describe("Search page", () => {
     renderPage(["/search?evidence_id=ev-1"]);
     await screen.findByTestId("results-table");
 
-    await userEvent.click(await screen.findByRole("button", { name: /High risk events/i }));
+    await pickPreset("High risk events");
 
     await waitFor(() =>
       expect(searchCaseMock).toHaveBeenLastCalledWith(
@@ -440,7 +452,7 @@ describe("Search page", () => {
       time_from: "2026-05-15T10:00:00Z",
       time_to: "2026-05-15T12:00:00Z",
     })]);
-    await screen.findByTestId("results-table");
+    await screen.findByTestId("typed-results-table");
     await userEvent.click(screen.getByRole("button", { name: /clear filters/i }));
     await waitFor(() =>
       expect(searchCaseMock).toHaveBeenLastCalledWith(
@@ -468,8 +480,8 @@ describe("Search page", () => {
     renderPage(["/search?evidence_id=ev-1"]);
     await screen.findByTestId("results-table");
     const artifactSelect = screen.getByRole("combobox", { name: /^Artifact type$/i });
-    expect(within(artifactSelect).getByRole("option", { name: /windows_event \(219\)/i })).toBeInTheDocument();
-    expect(within(artifactSelect).getByRole("option", { name: /scheduled_task \(1\)/i })).toBeInTheDocument();
+    expect(within(artifactSelect).getByRole("option", { name: /Windows Events · 219/i })).toBeInTheDocument();
+    expect(within(artifactSelect).getByRole("option", { name: /Scheduled Tasks · 1/i })).toBeInTheDocument();
   });
 
   it("does not clear artifact type when a capability filter (workbench) changes", async () => {
@@ -488,7 +500,7 @@ describe("Search page", () => {
       },
     });
     renderPage(["/search?artifact_type=browser"]);
-    await screen.findByTestId("results-table");
+    await screen.findByTestId("typed-results-table");
     expect((screen.getByRole("combobox", { name: /^Artifact type$/i }) as HTMLSelectElement).value).toBe("browser");
 
     await userEvent.click(screen.getByText(/search by capability/i));
@@ -557,7 +569,7 @@ describe("Search page", () => {
     await screen.findByTestId("results-table");
     expect(screen.getByPlaceholderText(/Search commands, paths, hashes, domains or text/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /search syntax/i }));
-    expect(screen.getByText(/stable_event_id:/i)).toBeInTheDocument();
+    expect(screen.getByText(/has:url\.full/i)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /advanced filters/i }));
     expect(screen.getByPlaceholderText("user01")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("198.51.100.10")).toBeInTheDocument();
@@ -576,8 +588,10 @@ describe("Search page", () => {
     await screen.findByTestId("results-table");
     await userEvent.click(screen.getByRole("button", { name: /search syntax/i }));
     const help = await screen.findByTestId("search-syntax-help");
-    expect(within(help).getByText(/artifact\.type:ntfs risk_score>=70/i)).toBeInTheDocument();
-    expect(within(help).getByText(/process\.name:powershell\.exe EncodedCommand/i)).toBeInTheDocument();
+    expect(within(help).getByText(/rclone OR megasync/i)).toBeInTheDocument();
+    expect(within(help).getByText(/windows\.event_id>=4624/i)).toBeInTheDocument();
+    await userEvent.click(within(help).getByText(/certutil NOT verifyctl/i));
+    expect(screen.getByPlaceholderText(/Search commands, paths, hashes, domains or text/i)).toHaveValue("certutil NOT verifyctl");
   });
 
   it("applies a natural-language translation into the real search box, then runs an ordinary search", async () => {
@@ -1142,16 +1156,16 @@ describe("Search page", () => {
   it("quick filter applies and refreshes", async () => {
     renderPage();
     await screen.findByTestId("results-table");
-    await userEvent.click(screen.getByRole("button", { name: /PowerShell activity/i }));
+    await pickPreset("PowerShell activity");
     await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ scope: "events", process_name: "powershell.exe" })));
   });
 
   it("a quick filter replaces the previous one instead of AND-ing with it", async () => {
     renderPage();
     await screen.findByTestId("results-table");
-    await userEvent.click(screen.getByRole("button", { name: /^PowerShell activity$/i }));
+    await pickPreset("PowerShell activity");
     await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ process_name: "powershell.exe" })));
-    await userEvent.click(screen.getByRole("button", { name: /^Downloads$/i }));
+    await pickPreset("Downloads");
     await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ event_type: ["file_downloaded", "bits_job_transferred"] })));
     expect(searchCaseMock.mock.calls.at(-1)?.[1]).not.toHaveProperty("process_name", "powershell.exe");
   });
@@ -1159,10 +1173,10 @@ describe("Search page", () => {
   it("a quick filter's own text goes into the query box and is dropped by the next quick filter", async () => {
     renderPage();
     await screen.findByTestId("results-table");
-    await userEvent.click(screen.getByRole("button", { name: /PowerShell logs or processes/i }));
+    await pickPreset("PowerShell logs or processes");
     await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ q: "artifact.type:powershell OR process.name:powershell.exe" })));
     expect(screen.getByLabelText("Search query")).toHaveValue("artifact.type:powershell OR process.name:powershell.exe");
-    await userEvent.click(screen.getByRole("button", { name: /^Downloads$/i }));
+    await pickPreset("Downloads");
     await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ q: "", event_type: ["file_downloaded", "bits_job_transferred"] })));
   });
 
@@ -1178,7 +1192,7 @@ describe("Search page", () => {
     renderPage([searchPath({ time_from: "2026-05-15T10:00:00Z", time_to: "2026-05-15T12:00:00Z" })]);
     await screen.findByTestId("results-table");
 
-    await userEvent.click(screen.getByRole("button", { name: /High risk events/i }));
+    await pickPreset("High risk events");
 
     await waitFor(() =>
       expect(searchCaseMock).toHaveBeenLastCalledWith(
@@ -1216,7 +1230,7 @@ describe("Search page", () => {
     renderPage([searchPath({ q: "powershell", time_from: "2026-05-15T10:00:00Z", time_to: "2026-05-15T12:00:00Z" })]);
     await screen.findByTestId("results-table");
 
-    await userEvent.click(screen.getByRole("button", { name: /PowerShell activity/i }));
+    await pickPreset("PowerShell activity");
 
     await waitFor(() =>
       expect(searchCaseMock).toHaveBeenLastCalledWith(
@@ -1235,7 +1249,7 @@ describe("Search page", () => {
     renderPage([searchPath({ evidence_id: "ev-1", host: "desktop-1", time_from: "2026-05-15T10:00:00Z", time_to: "2026-05-15T12:00:00Z" })]);
     await screen.findByTestId("results-table");
 
-    await userEvent.click(screen.getByRole("button", { name: /High risk events/i }));
+    await pickPreset("High risk events");
 
     await waitFor(() =>
       expect(searchCaseMock).toHaveBeenLastCalledWith(
@@ -1263,7 +1277,7 @@ describe("Search page", () => {
       time_to: "2026-05-15T12:00:00Z",
     })]);
 
-    await screen.findByTestId("results-table");
+    await screen.findByTestId("typed-results-table");
 
     expect(searchCaseMock).toHaveBeenLastCalledWith(
       "case-1",
@@ -1304,12 +1318,47 @@ describe("Search page", () => {
     );
   });
 
-  it("artifact specialized view renders DNS columns", async () => {
+  it("one artifact type gets its own columns, and the old Artifact Views tab lands on them", async () => {
     renderPage(["/search?tab=artifact_views&artifact_type=dns"]);
-    const table = await screen.findByTestId("artifact-view-table");
-    expect(within(table).getByText("Domain")).toBeInTheDocument();
-    expect(within(table).getByText("Record Type")).toBeInTheDocument();
-    expect(within(table).getByText("duckdns.org")).toBeInTheDocument();
+    const table = await screen.findByTestId("typed-results-table");
+    expect(within(table).getByText("URL / Domain / IP")).toBeInTheDocument();
+    expect(within(table).getAllByText("duckdns.org").length).toBeGreaterThan(0);
+    // DNS is the DNS event types wherever they were logged, not an artifact type.
+    expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ artifact_type: [], event_type: expect.arrayContaining(["dns_query", "sysmon_dns_query"]) }));
+  });
+
+  it("sorts every match by a column on the server", async () => {
+    renderPage();
+    const table = await screen.findByTestId("results-table");
+    await userEvent.click(within(table).getByRole("button", { name: /^Host$/i }));
+    await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ sort: "host.name:asc" })));
+    await userEvent.click(within(screen.getByTestId("results-table")).getByRole("button", { name: /^Host/i }));
+    await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ sort: "host.name:desc" })));
+    expect(within(screen.getByTestId("results-table")).getAllByTitle("Free text: not sortable").map((item) => item.textContent)).toContain("Snippet");
+  });
+
+  it("a category narrows the artifact type list and searches all its types", async () => {
+    renderPage();
+    await screen.findByTestId("results-table");
+    await userEvent.click(screen.getByRole("button", { name: /^Execution/i }));
+    await waitFor(() => expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ artifact_type: ["prefetch"] })));
+    const select = screen.getByRole("combobox", { name: /^Artifact type$/i });
+    expect(within(select).getByRole("option", { name: /All in Execution \(1\)/i })).toBeInTheDocument();
+    expect(within(select).queryByRole("option", { name: /Browser History/i })).not.toBeInTheDocument();
+    // Categories with nothing in the case are shown, disabled.
+    expect(screen.getByRole("button", { name: /^Memory/i })).toBeDisabled();
+  });
+
+  it("predefined searches the case cannot run stay visible with the reason", async () => {
+    renderPage();
+    await screen.findByTestId("results-table");
+    await userEvent.click(screen.getByRole("button", { name: /Predefined searches/i }));
+    const drawer = await screen.findByTestId("search-presets-drawer");
+    const usb = within(drawer).getByText("USB devices").closest("button")!;
+    expect(usb).toHaveAttribute("aria-disabled", "true");
+    expect(usb).toHaveTextContent("Not collected in this case");
+    await userEvent.click(usb);
+    expect(screen.getByTestId("search-presets-drawer")).toBeInTheDocument();
   });
 
   it("findings render in table", async () => {

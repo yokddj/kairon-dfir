@@ -307,7 +307,7 @@ describe("HostInformationPage", () => {
     const searchLink = await screen.findByTestId("pivot-search");
     expect(searchLink).toHaveAttribute("href", "/cases/case-1/search?host_id=host-1&q=webserver-01");
     const artifactLink = screen.getByTestId("pivot-artifact");
-    expect(artifactLink).toHaveAttribute("href", "/cases/case-1/artifacts?q=%2Fetc%2Fhostname");
+    expect(artifactLink).toHaveAttribute("href", "/cases/case-1/search?q=%2Fetc%2Fhostname");
   });
 
   it("switches hosts through the selector, updates the URL, and fetches facts per host without duplicate requests", async () => {

@@ -165,9 +165,9 @@ describe("legacy navigation redirects", () => {
     expect(await screen.findByText(/No active case selected/i)).toBeInTheDocument();
   });
 
-  it("renders the canonical artifact views route", async () => {
-    renderApp("/cases/case-1/artifacts");
-    expect(await screen.findByText("Artifact Views Page")).toBeInTheDocument();
+  it("sends the old Artifact Views route to Search", async () => {
+    renderApp("/cases/case-1/artifacts?artifact_type=evtx");
+    expect(await screen.findByText("Search Page")).toBeInTheDocument();
   });
 
   it("renders canonical platform workbench overview routes", async () => {
@@ -177,7 +177,7 @@ describe("legacy navigation redirects", () => {
 
   it("keeps the legacy /cases/:caseId/artifact-search route working", async () => {
     renderApp("/cases/case-1/artifact-search");
-    expect(await screen.findByText("Artifact Views Page")).toBeInTheDocument();
+    expect(await screen.findByText("Search Page")).toBeInTheDocument();
   });
 });
 

@@ -116,7 +116,7 @@ describe("EvidenceDetail", () => {
     expect(await screen.findByTestId("evidence-status")).toHaveTextContent(/^Ready$/);
     const results = await screen.findByTestId("evidence-results");
     expect(within(results).getByText("160")).toBeInTheDocument();
-    expect(within(results).getByText("120").closest("a")).toHaveAttribute("href", "/cases/case-1/artifacts?evidence_id=evidence-1&artifact_type=macos_logs");
+    expect(within(results).getByText("120").closest("a")).toHaveAttribute("href", "/cases/case-1/search?evidence_id=evidence-1&artifact_type=macos_logs");
     expect(within(results).getByTestId("evidence-empty-note")).toHaveTextContent("2 files held no records");
     expect(screen.queryByTestId("evidence-failures")).not.toBeInTheDocument();
     expect(screen.queryByTestId("evidence-warnings")).not.toBeInTheDocument();

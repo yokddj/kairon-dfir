@@ -90,13 +90,6 @@ const SERVER_SORTABLE_FIELDS = new Set<string>([
 // under artifact.type "windows_event"). Filtering by event.type instead of
 // artifact.type is what lets the "DNS" view catch both.
 const DNS_EVENT_TYPES = ["dns_query", "dns_query_failed", "dns_cache_entry", "dns_config", "sysmon_dns_query"];
-const EZ_BACKENDS: Record<string, { tool: string; backend: string; note: string }> = {
-  lnk: { tool: "LECmd", backend: "lecmd_csv", note: "Lower coverage on HOSTA benchmark, richer target and argument fields." },
-  jumplist: { tool: "JLECmd", backend: "jlecmd_csv", note: "Lower coverage on HOSTA benchmark, richer AppId, MRU and target fields." },
-  amcache: { tool: "AmcacheParser", backend: "amcacheparser_csv", note: "Richer path, hash, publisher and version fields." },
-  shimcache: { tool: "AppCompatCacheParser", backend: "appcompatcacheparser_csv", note: "Richer path, order and timestamp fields." },
-  appcompat: { tool: "AppCompatCacheParser", backend: "appcompatcacheparser_csv", note: "Richer path, order and timestamp fields." },
-};
 
 function riskLabel(score: number): string {
   if (score >= 70) return "High";
@@ -638,7 +631,7 @@ function EmailArtifactsView({
 
 // Pivot dimensions with no structured filter on the backend. Clicking one adds a search-syntax
 // term (verdict:"block", jail:"sshd") to the query box, where it stays visible and editable.
-const SYNTAX_PIVOT_FIELDS = new Set(["process", "xff", "verdict", "jail", "proto", "webserver", "exe", "audit", "verb", "resource", "namespace", "decision", "container", "image", "pod", "stream", "sender", "recipient", "queue", "mailstatus", "mailservice", "relay", "dbengine", "database", "dbcommand", "vpn", "vpnip", "vpnconn"]);
+export const SYNTAX_PIVOT_FIELDS = new Set(["process", "xff", "verdict", "jail", "proto", "webserver", "exe", "audit", "verb", "resource", "namespace", "decision", "container", "image", "pod", "stream", "sender", "recipient", "queue", "mailstatus", "mailservice", "relay", "dbengine", "database", "dbcommand", "vpn", "vpnip", "vpnconn"]);
 
 export function addSyntaxTerm(query: string, field: string, value: string, exclude: boolean): string {
   const term = `${field}:"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -647,7 +640,12 @@ export function addSyntaxTerm(query: string, field: string, value: string, exclu
   return current && current !== "*" ? `${current} AND ${clause}` : clause;
 }
 
-export default function ArtifactExplorer() {
+/**
+ * Artifact Views. Search embeds it (embedded) for the types whose view has its own endpoint or
+ * filters: Search then owns the artifact type, the query and the time range, and this shows only
+ * the type's own filters and results.
+ */
+export default function ArtifactExplorer({ embedded }: { embedded?: { artifactType: string; query: string; searchMode: TextMatchMode } } = {}) {
   const { caseId: routeCaseId } = useParams();
   const [searchParams] = useSearchParams();
   const { activeCaseId, selectedEvidenceId, selectedHost, setActiveCaseId, caseContext } = useActiveCase();
@@ -664,11 +662,14 @@ export default function ArtifactExplorer() {
   // static artifactRegistry groups under one id via aliases. Sending the
   // canonicalized id as the search filter previously matched zero documents
   // whenever the canonical id differed from the literal indexed value.
-  const [artifactTypeFilter, setArtifactTypeFilter] = useState(searchParams.get("artifact_type") ?? "");
+  const [ownArtifactTypeFilter, setArtifactTypeFilter] = useState(searchParams.get("artifact_type") ?? "");
+  const artifactTypeFilter = embedded?.artifactType ?? ownArtifactTypeFilter;
   const artifactType = canonicalArtifactView(artifactTypeFilter);
   const [artifactName, setArtifactName] = useState("");
-  const [query, setQuery] = useState(searchParams.get("q") ?? "");
-  const [searchMode, setSearchMode] = useState<TextMatchMode>(parseTextMatchMode(searchParams.get("search_mode")));
+  const [ownQuery, setQuery] = useState(searchParams.get("q") ?? "");
+  const [ownSearchMode, setSearchMode] = useState<TextMatchMode>(parseTextMatchMode(searchParams.get("search_mode")));
+  const query = embedded ? embedded.query : ownQuery;
+  const searchMode = embedded ? embedded.searchMode : ownSearchMode;
   const { timeFrom, timeTo, timeRangeInvalid, setTimeRange } = useGlobalTimeRange();
   const [mftDeletedOnly, setMftDeletedOnly] = useState(false);
   const [mftSuspiciousPathsOnly, setMftSuspiciousPathsOnly] = useState(false);
@@ -971,19 +972,6 @@ export default function ArtifactExplorer() {
       });
     },
   });
-  const ezConfig = EZ_BACKENDS[artifactType];
-  const ezRebuild = useMutation({
-    mutationFn: async () => {
-      if (!evidenceIdFilter || !artifactType || !ezConfig) {
-        throw new Error("Select an evidence and supported artifact type first.");
-      }
-      return api.rebuildEvidenceCoreEzArtifact(evidenceIdFilter, artifactType === "appcompat" ? "shimcache" : artifactType, { force: true });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["artifact-explorer"] });
-    },
-  });
-
   useEffect(() => {
     setPage(1);
   }, [artifactName, artifactTypeFilter, backendVariant, caseId, pageSize, query, searchMode, timeFrom, timeTo, persistenceType, persistenceSource, persistenceSuspiciousOnly, persistenceRiskMin, motwZoneId, motwExtension, motwRiskMin, emailType, emailClient, emailInterestingOnly, emailRiskMin]);
@@ -1052,6 +1040,15 @@ export default function ArtifactExplorer() {
   return (
     <div className="space-y-6">
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
+        {embedded ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted">{artifactViewLabel(artifactTypeFilter)}: its own view, with the filters below. The query above applies.</p>
+            <button disabled={!caseId || !selectedEventIds.length} onClick={() => setFindingDialogOpen(true)} className="rounded-2xl border border-line bg-abyss/80 px-4 py-2 text-sm text-muted disabled:opacity-50">
+              Create Finding from selected events
+            </button>
+          </div>
+        ) : (
+          <>
         <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Case Workspace</p>
         <h2 className="mt-2 text-2xl font-semibold">Artifact Views</h2>
         <p className="mt-2 text-sm text-muted">
@@ -1140,6 +1137,8 @@ export default function ArtifactExplorer() {
             <SelectField label="Backend variant" value={backendVariant === "default" ? "" : backendVariant} options={["advanced", "all"]} emptyLabel="Default" onChange={(value) => setBackendVariant((value || "default") as "default" | "advanced" | "all")} />
           </div>
         </details>
+          </>
+        )}
 
         {artifactType === "mft" ? (
           <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4">
@@ -1183,7 +1182,7 @@ export default function ArtifactExplorer() {
                   </div>
                 </div>
               ) : null}
-              {caseId ? (
+              {caseId && !embedded ? (
                 <Link
                   to={`/cases/${caseId}/search?artifact_type=mft${evidenceIdFilter ? `&evidence_id=${encodeURIComponent(evidenceIdFilter)}` : ""}${hostFilter ? `&host=${encodeURIComponent(hostFilter)}` : ""}${query ? `&q=${encodeURIComponent(query)}` : ""}`}
                   className="rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink"
@@ -1194,40 +1193,10 @@ export default function ArtifactExplorer() {
             </div>
           </div>
         ) : null}
-        {artifactType === "prefetch" ? (
+        {artifactType === "prefetch" && !embedded ? (
           <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-amber-100">
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber-200">Prefetch backend</p>
             <p className="mt-2">Internal prefetch_raw is active. PECmd is installed, but raw .pf parsing on this Linux runtime requires Windows decompression support, so the advanced PECmd rebuild action is disabled.</p>
-          </div>
-        ) : null}
-        {ezConfig ? (
-          <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Backend</span>
-              <span className="rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-muted">Internal default</span>
-              <span className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-accent">EZ advanced: {ezConfig.tool}</span>
-              <button
-                type="button"
-                disabled={!evidenceIdFilter || ezRebuild.isPending}
-                onClick={() => {
-                  if (!window.confirm(`Run ${ezConfig.tool} advanced rebuild for this evidence? Default/internal documents will be preserved.`)) return;
-                  ezRebuild.mutate();
-                }}
-                className="rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink disabled:opacity-50"
-              >
-                {ezRebuild.isPending ? "Queueing rebuild..." : `Run ${ezConfig.tool} rebuild`}
-              </button>
-              <button type="button" onClick={() => setBackendVariant("advanced")} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm text-muted">
-                View EZ results
-              </button>
-              <button type="button" onClick={() => setBackendVariant("all")} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm text-muted">
-                Compare
-              </button>
-            </div>
-            <p className="mt-3 text-sm text-muted">{ezConfig.note} Advanced rebuilds are scoped to the selected evidence and Search default results stay on the internal backend.</p>
-            {!evidenceIdFilter ? <p className="mt-2 text-sm text-amber-300">Select an evidence to run an EZ rebuild.</p> : null}
-            {ezRebuild.isSuccess ? <p className="mt-2 text-sm text-emerald-300">Rebuild queued. Switch to EZ advanced only after the worker finishes.</p> : null}
-            {ezRebuild.isError ? <p className="mt-2 text-sm text-red-300">{ezRebuild.error instanceof Error ? ezRebuild.error.message : "Could not queue EZ rebuild."}</p> : null}
           </div>
         ) : null}
         {(USER_ACTIVITY_TYPES.has(artifactType) || artifactType === "user_activity") ? (

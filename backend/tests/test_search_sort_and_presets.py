@@ -57,14 +57,14 @@ class _FakeDb:
 def _presets(monkeypatch: pytest.MonkeyPatch, *, artifact_types: set[str], event_types: set[str] = frozenset(), memory: set[str] = frozenset(), evidences=()):
     def fake_terms(client, index, fields, size=500):
         if fields == ["artifact.type"]:
-            return set(artifact_types)
+            return dict.fromkeys(artifact_types, 1)
         if fields == ["event.type"]:
-            return set(event_types)
-        return set()
+            return dict.fromkeys(event_types, 1)
+        return {}
 
     monkeypatch.setattr(search_presets, "get_opensearch_client", lambda: object())
     monkeypatch.setattr(search_presets, "_terms", fake_terms)
-    monkeypatch.setattr(search_presets, "_memory_families", lambda client, case_id: set(memory))
+    monkeypatch.setattr(search_presets, "_memory_families", lambda client, case_id: dict.fromkeys(memory, 3))
     result = search_presets.case_presets(_FakeDb(list(evidences)), "case-1")
     return result, {item["id"]: item for item in result["items"]}
 
@@ -81,7 +81,7 @@ def test_presets_follow_what_the_case_collected(monkeypatch: pytest.MonkeyPatch)
 def test_memory_presets_search_memory_and_need_the_family(monkeypatch: pytest.MonkeyPatch) -> None:
     image = SimpleNamespace(effective_platform="windows", evidence_type="memory_dump")
     result, items = _presets(monkeypatch, artifact_types=set(), memory={"processes"}, evidences=[image])
-    assert result["sources"] == ["memory"]
+    assert result["sources"] == ["memory"] and result["memory_families"] == {"processes": 3}
     assert items["mem_processes"]["available"]
     assert items["mem_processes"]["params"] == {"scope": "all", "source_category": "Memory", "artifact_type": ["processes"]}
     assert items["mem_network"]["reason"] == "Not extracted from the memory image yet"

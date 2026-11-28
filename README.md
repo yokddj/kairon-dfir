@@ -30,7 +30,7 @@
 
 ## What Kairon DFIR Is
 
-Kairon DFIR is a self-hosted, case-centric digital forensics and incident response platform. It ingests Windows, Linux, macOS (UAC collections), disk-image, and memory evidence into a single investigation workspace, normalizes it into a common searchable model, and supports the analyst through Search, Timeline, Artifact Views, detections, findings, and reporting — without replacing analyst judgment.
+Kairon DFIR is a self-hosted, case-centric digital forensics and incident response platform. It ingests Windows, Linux, macOS (UAC collections), disk-image, and memory evidence into a single investigation workspace, normalizes it into a common searchable model, and supports the analyst through Search (with columns for each artifact type), Timeline, detections, findings, and reporting — without replacing analyst judgment.
 
 Kairon DFIR is intended for trusted labs and controlled, self-hosted deployments, not as a hosted SaaS. Evidence can contain highly sensitive data; see [SECURITY.md](SECURITY.md) before exposing any deployment beyond your own machine.
 
@@ -40,7 +40,7 @@ Kairon DFIR is intended for trusted labs and controlled, self-hosted deployments
 
 - Guided evidence intake (upload, disk image, folder, or existing path) with a preflight pipeline preview before anything runs. See [docs/evidence/unified-evidence-ingestion.md](docs/evidence/unified-evidence-ingestion.md).
 - Read-only disk image ingestion: RAW, EWF, VMDK, VHD/VHDX, QCOW/QCOW2, VDI. See [docs/evidence/disk-image-ingestion.md](docs/evidence/disk-image-ingestion.md).
-- A growing set of normalized Windows and Linux artifacts feeding Search, Timeline, Artifact Views, detections, findings, and reports. See [docs/artifacts/parser-coverage.md](docs/artifacts/parser-coverage.md) for exact status per family.
+- A growing set of normalized Windows and Linux artifacts feeding Search, Timeline, detections, findings, and reports. See [docs/artifacts/parser-coverage.md](docs/artifacts/parser-coverage.md) for exact status per family.
 - Per-host Host Facts (Linux identity/OS attributes today) and a cross-platform Local Accounts inventory (Linux passwd/shadow/group; Windows SAM accounts corroborated by ProfileList). See [docs/evidence/host-information.md](docs/evidence/host-information.md).
 - Case-scoped Search, Timeline, Command History, Execution Story, Incident Timeline, Findings, and Markdown Reports.
 - Sigma and YARA detections, analyst-triggered rather than an always-on background scan. See [docs/rules/rules_sigma_yara.md](docs/rules/rules_sigma_yara.md).
@@ -52,7 +52,7 @@ Kairon DFIR is intended for trusted labs and controlled, self-hosted deployments
 ## Linux Support
 
 Kairon ingests Linux triage collections (manual ZIP/TAR or Velociraptor) and
-disk images, and normalizes them into Search, Timeline and Artifact Views:
+disk images, and normalizes them into Search and Timeline:
 authentication and system logs, the systemd journal (including binary
 `.journal` files), audit logs, Apache and nginx, MySQL/MariaDB and PostgreSQL,
 Postfix/Dovecot/Exim mail, OpenVPN and strongSwan, firewalls and fail2ban,
@@ -112,7 +112,7 @@ Open the URL the setup wizard prints at the end — the first-run wizard creates
 2. **Add evidence** — open the case, go to Evidence & Ingest, upload a supported evidence archive or collection.
 3. **Index evidence for investigation** — use recommended indexing for the normal path, or index selected artifact types for a focused parse.
 4. **Capture findings and notes** — create draft notes or confirmed findings from Evidence Detail, Search, Artifact Explorer, or Memory.
-5. **Triage** — work through Investigation Home, Search, Command History, and Artifact Views.
+5. **Triage** — work through Investigation Home, Search (predefined searches per OS), and Command History.
 6. **Build findings** — promote relevant evidence into Findings and add key events to the Incident Timeline.
 7. **Generate a report** — export a Markdown report once evidence and findings exist.
 
