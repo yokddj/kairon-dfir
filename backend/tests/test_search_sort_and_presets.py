@@ -55,7 +55,7 @@ class _FakeDb:
 
 
 def _presets(monkeypatch: pytest.MonkeyPatch, *, artifact_types: set[str], event_types: set[str] = frozenset(), memory: set[str] = frozenset(), evidences=()):
-    def fake_terms(client, index, fields, size=500):
+    def fake_terms(client, index, fields, size=500, include=None):
         if fields == ["artifact.type"]:
             return dict.fromkeys(artifact_types, 1)
         if fields == ["event.type"]:
@@ -97,3 +97,16 @@ def test_every_preset_is_well_formed() -> None:
         assert preset["params"].get("scope") in {"events", "findings", "all"}
         if preset["source"] == "memory":
             assert set(preset["needs"]["memory_family"]) <= set(search_presets.FAMILY_SPECS)
+
+
+def test_rare_values_are_asked_for_by_name() -> None:
+    """A type with one record must count even when the case has hundreds of commoner ones."""
+    calls = []
+
+    class Client:
+        def search(self, index, body, ignore_unavailable):
+            calls.append(body["aggs"]["values"]["terms"])
+            return {"aggregations": {"values": {"buckets": [{"key": "file_downloaded", "doc_count": 1}]}}}
+
+    assert search_presets._terms(Client(), "idx", ["event.type"], include=["file_downloaded", "logon_success"]) == {"file_downloaded": 1}
+    assert calls == [{"field": "event.type", "size": 2, "include": ["file_downloaded", "logon_success"]}]

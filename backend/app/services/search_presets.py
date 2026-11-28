@@ -113,14 +113,21 @@ PRESETS: list[dict[str, Any]] = [
 ]
 
 
-def _terms(client: Any, index: str, fields: list[str], size: int = 500) -> dict[str, int]:
-    """Every value the case holds for any of the fields, with its count; an unmapped field adds nothing."""
+def _terms(client: Any, index: str, fields: list[str], size: int = 500, include: list[str] | None = None) -> dict[str, int]:
+    """Values the case holds for the fields, with their count; an unmapped field adds nothing.
+
+    With include, only those values are asked for: a type with one record still counts when the
+    case has hundreds of more frequent ones (a Windows case has hundreds of event types).
+    """
     values: dict[str, int] = {}
     for field in fields:
+        terms: dict[str, Any] = {"field": field, "size": max(1, len(include)) if include else size}
+        if include:
+            terms["include"] = include
         # The index is the case's own, so every document in it belongs to the case. A field that is
         # text in an older index cannot be aggregated: it simply adds nothing.
         try:
-            response = client.search(index=index, body={"size": 0, "aggs": {"values": {"terms": {"field": field, "size": size}}}}, ignore_unavailable=True)
+            response = client.search(index=index, body={"size": 0, "aggs": {"values": {"terms": terms}}}, ignore_unavailable=True)
         except Exception:  # noqa: BLE001 - one unaggregatable field must not hide the catalogue
             continue
         buckets = ((response.get("aggregations") or {}).get("values") or {}).get("buckets") or []
@@ -142,13 +149,16 @@ def _memory_families(client: Any, case_id: str) -> dict[str, int]:
 def case_presets(db: Session, case_id: str) -> dict[str, Any]:
     client = get_opensearch_client()
     events_index = get_events_index(case_id)
-    artifact_types = _terms(client, events_index, ["artifact.type"])
-    event_types = _terms(client, events_index, ["event.type"])
+    needed_artifacts = sorted({value for preset in PRESETS for value in preset["needs"]["artifact_type"]})
+    needed_events = sorted({value for preset in PRESETS for value in preset["needs"]["event_type"]})
+    artifact_types = _terms(client, events_index, ["artifact.type"], include=needed_artifacts)
+    event_types = _terms(client, events_index, ["event.type"], include=needed_events)
     memory_families = _memory_families(client, case_id)
     evidences = db.query(Evidence).filter(Evidence.case_id == case_id).all()
     platforms = sorted({str(item.effective_platform or "").lower() for item in evidences} & set(ALL_OS))
     has_memory = bool(memory_families) or any(str(getattr(item.evidence_type, "value", item.evidence_type)) == "memory_dump" for item in evidences)
-    has_disk = bool(artifact_types)
+    # Any parsed record at all, not only the types the presets name.
+    has_disk = bool(_terms(client, events_index, ["artifact.type"], size=1))
 
     items = []
     for preset in PRESETS:
