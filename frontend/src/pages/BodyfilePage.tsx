@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import { api, type BodyfileSearchResponse } from "../api/client";
+import FileSourceTabs from "../components/FileSourceTabs";
 
 const SORT_OPTIONS = [
   { id: "mtime", label: "Modified" },
@@ -55,6 +56,7 @@ export default function BodyfilePage() {
 
   return (
     <div className="space-y-6" data-testid="bodyfile-page">
+      <FileSourceTabs caseId={caseId} />
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
         <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">UAC &middot; File System</p>
         <h1 className="mt-2 text-2xl font-semibold text-ink">File Listing (bodyfile)</h1>

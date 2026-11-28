@@ -6,7 +6,6 @@ import {
   Cpu,
   Database,
   FileArchive,
-  FileClock,
   Fingerprint,
   Flag,
   FolderSearch2,
@@ -31,7 +30,7 @@ import { api } from "../api/client";
 import { useActiveCase } from "../context/ActiveCaseContext";
 import { useAuth } from "../context/AuthContext";
 import { useMemoryEnabled } from "../hooks/useMemoryEnabled";
-import { isBrowsableEvidence } from "../lib/browsableEvidence";
+import { fileSourcePaths, isFilesPath, useFileSources } from "../lib/fileSources";
 import { useQuery } from "@tanstack/react-query";
 
 type NavItem = {
@@ -43,36 +42,50 @@ type NavItem = {
   // Shown only when the case has evidence of this kind (a workbench id of the capability
   // registry: "windows", "linux", "macos", "memory"). Every view is one click away, with no submenus.
   workbench?: string | string[];
-  // Shown only when the case has a disk image or collection whose files can be browsed.
-  browsable?: boolean;
+  // The one Files entry: shown when the case has any file view (browse, listing, changes),
+  // opens the first of them and stays active on all of them.
+  files?: boolean;
+  section: "Case" | "Explore" | "Activity" | "Report";
 };
 
+// Grouped by what the analyst is doing; every view stays one click away (no submenus).
 const INVESTIGATION_ITEMS: NavItem[] = [
-  { to: "/cases/:caseId/overview", label: "Overview", icon: Home, requiresCase: true },
-  { to: "/cases/:caseId/evidence", label: "Evidence", icon: Database, requiresCase: true },
-  { to: "/cases/:caseId/host-information", label: "Host Information", icon: Fingerprint, requiresCase: true },
+  { to: "/cases/:caseId/overview", label: "Overview", icon: Home, requiresCase: true, section: "Case" },
+  { to: "/cases/:caseId/evidence", label: "Evidence", icon: Database, requiresCase: true, section: "Case" },
+  { to: "/cases/:caseId/host-information", label: "Host Information", icon: Fingerprint, requiresCase: true, section: "Case" },
+  { to: "/cases/:caseId/search", label: "Search", icon: Search, requiresCase: true, section: "Explore" },
   {
-    to: "/cases/:caseId/files",
-    label: "Files",
-    icon: FolderTree,
+    to: "/cases/:caseId/timeline",
+    label: "Timeline",
+    icon: Waypoints,
     requiresCase: true,
-    browsable: true,
-    description: "Browse, search and export the file system of the case's disk images and collections.",
+    section: "Explore",
+    description: "Raw, broad event timeline across every indexed artifact -- use this for open-ended exploration.",
   },
-  { to: "/cases/:caseId/search", label: "Search", icon: Search, requiresCase: true },
-  { to: "/cases/:caseId/artifacts", label: "Artifact Views", icon: FolderSearch2, requiresCase: true },
+  { to: "/cases/:caseId/artifacts", label: "Artifact Views", icon: FolderSearch2, requiresCase: true, section: "Explore" },
   {
     to: "/cases/:caseId/tables",
     label: "Source Tables",
     icon: Table2,
     requiresCase: true,
+    section: "Explore",
     description: "CSV files indexed whole, with all their columns, to sort and filter like Timeline Explorer.",
+  },
+  {
+    to: "/cases/:caseId/files",
+    label: "Files",
+    icon: FolderTree,
+    requiresCase: true,
+    files: true,
+    section: "Explore",
+    description: "The case's files: browse disk images and collections, every file with its times (bodyfile) and the change journal (FSEvents).",
   },
   {
     to: "/cases/:caseId/command-history",
     label: "Command History",
     icon: SquareTerminal,
     requiresCase: true,
+    section: "Activity",
     description: "Every command found in the case, from disk and memory: process creation and PowerShell events, shell history files, console history and process command lines recovered from memory.",
   },
   {
@@ -81,6 +94,7 @@ const INVESTIGATION_ITEMS: NavItem[] = [
     icon: Network,
     requiresCase: true,
     workbench: "windows",
+    section: "Activity",
     description: "Execution graph of the case: Windows process trees and what each process did, scoped by host and evidence.",
   },
   {
@@ -89,29 +103,15 @@ const INVESTIGATION_ITEMS: NavItem[] = [
     icon: ShieldCheck,
     requiresCase: true,
     workbench: "linux",
+    section: "Activity",
     description: "Logins, failed attempts, sudo and SSH activity from Linux authentication logs.",
-  },
-  {
-    to: "/cases/:caseId/mac/filesystem/fsevents",
-    label: "File Changes (FSEvents)",
-    icon: FileClock,
-    requiresCase: true,
-    workbench: "macos",
-    description: "macOS's file system change journal: files and folders created, removed, renamed or modified, also those no longer on disk. Searched on demand by path.",
-  },
-  {
-    to: "/cases/:caseId/files/bodyfile",
-    label: "File Listing (bodyfile)",
-    icon: FolderTree,
-    requiresCase: true,
-    workbench: ["macos", "linux"],
-    description: "Every file of a UAC collection with its access, modification, change and creation times (the MFT's counterpart). Searched on demand by path.",
   },
   {
     to: "/cases/:caseId/lateral-movement",
     label: "Lateral Movement",
     icon: ArrowLeftRight,
     requiresCase: true,
+    section: "Activity",
     description: "Remote logons between machines on any platform (network and Remote Desktop logons, SSH), with the source resolved to a case host.",
   },
   {
@@ -120,26 +120,23 @@ const INVESTIGATION_ITEMS: NavItem[] = [
     icon: Cpu,
     requiresCase: true,
     workbench: "memory",
+    section: "Activity",
     description: "Memory images of the case: processes, Find Evil, shell history, network, timeline and the rest of the memory analysis.",
-  },
-  {
-    to: "/cases/:caseId/timeline",
-    label: "Timeline",
-    icon: Waypoints,
-    requiresCase: true,
-    description: "Raw, broad event timeline across every indexed artifact -- use this for open-ended exploration.",
   },
   {
     to: "/cases/:caseId/incident-timeline",
     label: "Incident Timeline",
     icon: GitCommitHorizontal,
     requiresCase: true,
+    section: "Report",
     description: "Curated chronology for reporting: high-signal findings, marked events, command history and detections -- noisy raw artifacts excluded.",
   },
-  { to: "/cases/:caseId/detections", label: "Detections", icon: ShieldAlert, requiresCase: true },
-  { to: "/cases/:caseId/findings", label: "Findings", icon: Flag, requiresCase: true },
-  { to: "/cases/:caseId/reports", label: "Reports", icon: FileArchive, requiresCase: true },
+  { to: "/cases/:caseId/detections", label: "Detections", icon: ShieldAlert, requiresCase: true, section: "Report" },
+  { to: "/cases/:caseId/findings", label: "Findings", icon: Flag, requiresCase: true, section: "Report" },
+  { to: "/cases/:caseId/reports", label: "Reports", icon: FileArchive, requiresCase: true, section: "Report" },
 ];
+
+const SECTIONS: NavItem["section"][] = ["Case", "Explore", "Activity", "Report"];
 
 function activeMemoryEvidenceId(pathname: string, activeCaseId: string): string | null {
   const match = pathname.match(/^\/cases\/([^/]+)\/(?:memory|m)\/([^/]+)(?:\/[^/]+)?$/);
@@ -158,10 +155,11 @@ function resolveTarget(to: string, activeCaseId: string, pathname: string): stri
   return baseTarget;
 }
 
-function SidebarLink({ item, activeCaseId }: { item: NavItem; activeCaseId: string }) {
+function SidebarLink({ item, activeCaseId, filesTarget }: { item: NavItem; activeCaseId: string; filesTarget?: string }) {
   const location = useLocation();
   const disabled = Boolean(item.requiresCase && !activeCaseId);
-  const target = disabled ? item.to : resolveTarget(item.to, activeCaseId, location.pathname);
+  const target = disabled ? item.to : item.files && filesTarget ? filesTarget : resolveTarget(item.to, activeCaseId, location.pathname);
+  const filesActive = Boolean(item.files) && isFilesPath(location.pathname);
   const Icon = item.icon;
 
   if (disabled) {
@@ -180,8 +178,8 @@ function SidebarLink({ item, activeCaseId }: { item: NavItem; activeCaseId: stri
       to={target}
       title={item.description}
       className={({ isActive }) =>
-        `flex items-center gap-3 rounded-2xl px-4 py-3 text-sm transition ${
-          isActive ? "bg-accent/10 text-accent shadow-panel" : "text-muted hover:bg-white/5 hover:text-ink"
+        `flex items-center gap-3 rounded-2xl px-4 py-2.5 text-sm transition ${
+          isActive || filesActive ? "bg-accent/10 text-accent shadow-panel" : "text-muted hover:bg-white/5 hover:text-ink"
         }`
       }
     >
@@ -191,12 +189,13 @@ function SidebarLink({ item, activeCaseId }: { item: NavItem; activeCaseId: stri
   );
 }
 
-function NavigationSection({ title, items, activeCaseId }: { title: string; items: NavItem[]; activeCaseId: string }) {
+function NavigationSection({ title, items, activeCaseId, filesTarget }: { title: string; items: NavItem[]; activeCaseId: string; filesTarget?: string }) {
+  if (!items.length) return null;
   return (
-    <section className="space-y-2">
+    <section className="space-y-1" data-testid={`sidebar-section-${title.toLowerCase()}`}>
       <p className="px-4 font-mono text-[11px] uppercase tracking-[0.18em] text-muted">{title}</p>
-      <div className="space-y-1">
-        {items.map((item) => <SidebarLink key={`${title}-${item.to}`} item={item} activeCaseId={activeCaseId} />)}
+      <div className="space-y-0.5">
+        {items.map((item) => <SidebarLink key={`${title}-${item.to}`} item={item} activeCaseId={activeCaseId} filesTarget={filesTarget} />)}
       </div>
     </section>
   );
@@ -213,13 +212,9 @@ export default function Sidebar() {
     staleTime: 15_000,
     refetchOnWindowFocus: false,
   });
-  const evidencesQuery = useQuery({
-    queryKey: ["case-evidences", activeCaseId, "browsable"],
-    queryFn: () => api.listEvidences(activeCaseId),
-    enabled: Boolean(activeCaseId),
-    staleTime: 15_000,
-    refetchOnWindowFocus: false,
-  });
+  const { sources: fileSources } = useFileSources(activeCaseId);
+  const filePaths = fileSourcePaths(activeCaseId);
+  const filesTarget = fileSources.browse ? filePaths.browse : fileSources.listing ? filePaths.listing : fileSources.changes ? filePaths.changes : undefined;
   // Administrators see a dot on System when the branch the instance follows has new commits. The
   // backend asks GitHub at most every few hours; this only reads its stored answer.
   const updateQuery = useQuery({
@@ -232,7 +227,6 @@ export default function Sidebar() {
     retry: false,
   });
   const updateAvailable = updateQuery.data?.state === "update_available";
-  const hasBrowsable = evidencesQuery.isError || (evidencesQuery.data ?? []).some((item) => isBrowsableEvidence(item));
   const memoryEnabled = useMemoryEnabled();
   // Views that exist only for some evidence (Memory, Execution Stories, Linux Authentication) are
   // listed once the registry says the case has that evidence; if the registry cannot be read,
@@ -242,7 +236,7 @@ export default function Sidebar() {
     (item) =>
       (item.workbench !== "memory" || memoryEnabled) &&
       (!item.workbench || capabilitiesQuery.isError || (Array.isArray(item.workbench) ? item.workbench.some((id) => presentWorkbenches.has(id)) : presentWorkbenches.has(item.workbench))) &&
-      (!item.browsable || hasBrowsable),
+      (!item.files || Boolean(filesTarget)),
   );
 
   return (
@@ -268,7 +262,9 @@ export default function Sidebar() {
           Cases
         </NavLink>
 
-        <NavigationSection title="Investigation" items={investigationItems} activeCaseId={activeCaseId} />
+        {SECTIONS.map((section) => (
+          <NavigationSection key={section} title={section} items={investigationItems.filter((item) => item.section === section)} activeCaseId={activeCaseId} filesTarget={filesTarget} />
+        ))}
       </nav>
 
       <div className="mt-auto border-t border-line/80 pt-5">

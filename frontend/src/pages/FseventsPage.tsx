@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 
 import { api, type FseventsSearchResponse } from "../api/client";
+import FileSourceTabs from "../components/FileSourceTabs";
 
 const CHANGE_OPTIONS: { id: string; label: string }[] = [
   { id: "created", label: "Created" },
@@ -54,6 +55,7 @@ export default function FseventsPage() {
 
   return (
     <div className="space-y-6" data-testid="fsevents-page">
+      <FileSourceTabs caseId={caseId} />
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
         <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">macOS &middot; File System Events</p>
         <h1 className="mt-2 text-2xl font-semibold text-ink">File Changes (FSEvents)</h1>
