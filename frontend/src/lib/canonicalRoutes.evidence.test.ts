@@ -8,6 +8,10 @@ describe("evidenceRoute", () => {
   });
 
   it("opens any other evidence on its evidence page", () => {
-    expect(evidenceRoute({ id: "e2", case_id: "c1", evidence_type: "raw_collection", effective_platform: "windows" })).toBe("/evidences/e2");
+    expect(evidenceRoute({ id: "e2", case_id: "c1", evidence_type: "raw_collection" })).toBe("/evidences/e2");
+  });
+
+  it("keeps an unclassified evidence on its evidence page", () => {
+    expect(evidenceRoute({ id: "e3", case_id: "c1", evidence_type: "unknown" })).toBe("/evidences/e3");
   });
 });
