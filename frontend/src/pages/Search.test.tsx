@@ -324,7 +324,7 @@ describe("Search page", () => {
       ],
     });
     renderPage(["/search?source_category=Memory&evidence_id=mem-1&q=6996"]);
-    expect(await screen.findByText(/Memory: windows\.pslist/i)).toBeInTheDocument();
+    expect(await screen.findByTitle("Parser: windows.pslist")).toHaveTextContent("Memory");
     await waitFor(() => expect(searchCaseMock).toHaveBeenCalledWith("case-1", expect.objectContaining({ source_category: "Memory", evidence_id: "mem-1", q: "6996" })));
   });
 

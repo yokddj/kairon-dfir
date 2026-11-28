@@ -1066,7 +1066,7 @@ ARTIFACT_REGISTRY: dict[str, dict[str, Any]] = {
     },
     "macos_logs": {
         "id": "macos_logs",
-        "label": "install.log & wifi.log",
+        "label": "System logs (install, wifi, launchd)",
         "platforms": ["macos"],
         "aliases": [],
         "category": "logs",
