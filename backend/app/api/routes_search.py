@@ -1447,6 +1447,14 @@ def case_search_quick_filters(case_id: str) -> dict:
     return {"case_id": case_id, "items": search_quick_filters()}
 
 
+@router.get("/api/cases/{case_id}/search/presets")
+def case_search_presets(case_id: str, db: Session = Depends(get_db)) -> dict:
+    """Predefined searches for every OS and source, each saying whether this case can answer it."""
+    from app.services.search_presets import case_presets
+
+    return case_presets(db, case_id)
+
+
 @router.get("/api/cases/{case_id}/search/around-event/{event_id}")
 def search_around_event(case_id: str, event_id: str, window: str = Query(default="30m"), page_size: int = Query(default=100, ge=1, le=200)) -> dict:
     return search_around_event_v2(case_id, event_id, window=window, page_size=page_size)
