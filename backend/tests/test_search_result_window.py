@@ -35,3 +35,15 @@ def test_a_linux_result_is_summarised_by_its_log_line_not_the_field_dump():
         "event": {"type": "login_failure"}, "artifact": {"type": "linux_auth"}, "linux": {"artifact_family": "linux_auth"}, "host": {}, "user": {},
     }}
     assert _format_event_result(hit)["summary"].startswith("btmp login failure user=root")
+
+
+def test_a_macos_result_is_summarised_by_its_log_line_not_the_field_dump():
+    from app.services.search_service import _format_event_result
+
+    hit = {"_id": "2", "_source": {
+        "@timestamp": "2026-01-01T10:00:00+00:00",
+        "raw_summary": "artifact_family=macos_logs | artifact_type=launchd_log | line_number=12",
+        "event": {"type": "launchd_log", "message": "(system/com.example.agent [42]) <Notice>: exited due to exit(0)"},
+        "artifact": {"type": "macos_logs"}, "macos": {"artifact_family": "macos_logs"}, "host": {}, "user": {},
+    }}
+    assert _format_event_result(hit)["summary"].startswith("(system/com.example.agent [42]) <Notice>")

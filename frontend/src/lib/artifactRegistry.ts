@@ -81,7 +81,7 @@ const ARTIFACT_REGISTRY: UiArtifactDefinition[] = [
   { id: "macos_quarantine", label: "Quarantine (downloads)", platforms: ["macos"], view: "auto", platformShortcut: true },
   { id: "macos_knowledgec", label: "KnowledgeC (app & device usage)", platforms: ["macos"], view: "auto", platformShortcut: true },
   { id: "macos_tcc", label: "TCC privacy permissions", platforms: ["macos"], view: "auto", platformShortcut: true },
-  { id: "macos_logs", label: "install.log & wifi.log", platforms: ["macos"], view: "auto", platformShortcut: true },
+  { id: "macos_logs", label: "System logs (install, wifi, launchd)", platforms: ["macos"], view: "auto", platformShortcut: true },
   { id: "macos_accounts", label: "Local accounts (dslocal)", platforms: ["macos"], view: "auto", platformShortcut: true },
   { id: "macos_ul_sessions", label: "Unified Logs: sessions & screen", platforms: ["macos"], view: "auto", platformShortcut: true },
   { id: "macos_ul_app_execution", label: "Unified Logs: app execution (Gatekeeper, XProtect)", platforms: ["macos"], view: "auto", platformShortcut: true },

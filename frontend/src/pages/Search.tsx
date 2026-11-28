@@ -18,6 +18,7 @@ import { buildFindingPrefillFromArtifact, type FindingPrefill } from "../lib/fin
 import { artifactLabel } from "../lib/artifactRegistry";
 import EmptyState from "../components/EmptyState";
 import NaturalLanguageSearchToggle from "../components/ai/NaturalLanguageSearchToggle";
+import { displaySourcePath } from "../lib/sourcePath";
 
 // OpenSearch returns at most this many results through from/size paging (backend: OPENSEARCH_RESULT_WINDOW_LIMIT).
 const RESULT_WINDOW_LIMIT = 10000;
@@ -278,7 +279,13 @@ function resultSourceProducer(result: SearchV2Result): string {
 function SourceBadge({ result }: { result: SearchV2Result }) {
   const category = resultSourceCategory(result);
   const producer = resultSourceProducer(result);
-  return <ResultBadge tone={category === "Memory" ? "success" : "muted"}>{producer && producer !== "unknown" ? `${category}: ${producer}` : category}</ResultBadge>;
+  // The parser id is internal (and a generic text-log parser serves several platforms): it goes in
+  // the tooltip; the Artifact column already names what the row is.
+  return (
+    <span title={producer && producer !== "unknown" ? `Parser: ${producer}` : undefined}>
+      <ResultBadge tone={category === "Memory" ? "success" : "muted"}>{category}</ResultBadge>
+    </span>
+  );
 }
 
 // Distinguishes an event produced by the live system from one produced by a
@@ -487,6 +494,10 @@ function applyCellFallbacks(...values: unknown[]) {
 }
 
 function fullSourceFile(result: SearchV2Result) {
+  return displaySourcePath(rawSourceFile(result));
+}
+
+function rawSourceFile(result: SearchV2Result) {
   const raw = asRecord(result.raw);
   const artifact = asRecord(raw.artifact);
   const source = asRecord(raw.source);
@@ -2307,7 +2318,7 @@ export default function Search() {
   if (!resolvedCaseId) {
     return (
       <section className="rounded-[28px] border border-line bg-panel/70 p-8 shadow-panel">
-        <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Search UI v2</p>
+        <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Search</p>
         <h2 className="mt-2 text-2xl font-semibold">Investigation Search</h2>
         <p className="mt-4 text-sm text-muted">Select an active case first. Search is case-scoped to avoid cross-case leakage.</p>
       </section>
@@ -2332,7 +2343,7 @@ export default function Search() {
   return (
     <div className="min-w-0 w-full max-w-none space-y-6 overflow-x-hidden">
       <section className="min-w-0 rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
-        <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Search UI v2</p>
+        <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Search</p>
         <h2 className="mt-2 text-2xl font-semibold">Investigation Search</h2>
         <p className="mt-2 text-sm text-muted">Compact investigation workspace with tables, pivots and artifact-specific views.</p>
 
@@ -2773,8 +2784,8 @@ export default function Search() {
                   {searchQuery.isLoading && !contextResponse
                     ? "Searching…"
                     : results.length
-                      ? `Showing ${pageStart}-${pageEnd} of ${response?.total ?? results.length} matches`
-                      : `${response?.total ?? 0} matches`}
+                      ? `${(response?.total ?? results.length).toLocaleString()} matches`
+                      : `${(response?.total ?? 0).toLocaleString()} matches`}
                 </p>
               </div>
               <div className="flex items-center gap-3">
