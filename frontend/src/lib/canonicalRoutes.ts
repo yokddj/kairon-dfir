@@ -27,6 +27,12 @@ export function memoryEvidenceRoute(caseId: string, evidenceId: string, tab = "o
   return appendSearch(caseRoute(caseId, `/m/${evidenceId}/${tab}`), search);
 }
 
+/** Where a click on an evidence leads: memory goes straight to its analysis, the rest to its evidence page. */
+export function evidenceRoute(evidence: { id: string; case_id: string; evidence_type?: string | null; effective_platform?: string | null }) {
+  const memory = String(evidence.evidence_type || "").toLowerCase().includes("memory") || evidence.effective_platform === "memory";
+  return memory ? memoryEvidenceRoute(evidence.case_id, evidence.id) : `/evidences/${evidence.id}`;
+}
+
 function appendSearch(path: string, search?: string | URLSearchParams) {
   const query = typeof search === "string" ? search.replace(/^\?/, "") : search?.toString() || "";
   return query ? `${path}?${query}` : path;

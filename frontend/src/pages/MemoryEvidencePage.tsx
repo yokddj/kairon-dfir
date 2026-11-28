@@ -191,6 +191,15 @@ export default function MemoryEvidencePage() {
     refetchOnWindowFocus: false,
   });
 
+  // Shared with the evidence page: tells whether the image itself is still on disk.
+  const evidenceRecordQuery = useQuery({
+    queryKey: ["evidence", evidenceId],
+    queryFn: () => api.getEvidence(evidenceId),
+    enabled: Boolean(evidenceId),
+    refetchOnWindowFocus: false,
+  });
+  const sourceMissing = evidenceRecordQuery.data?.source_available === false;
+
   const overview = overviewQuery.data;
   const evidence = landingQuery.data?.items?.find((item) => item.evidence_id === evidenceId) || null;
   const evidencePlatformProfile = evidence?.platform_capabilities ? { capabilities: evidence.platform_capabilities as EvidencePlatformCapabilities } : null;
@@ -458,7 +467,8 @@ export default function MemoryEvidencePage() {
 
   const landingItems = landingQuery.data?.items ?? [];
 
-  if (overviewQuery.isLoading) {
+  // The evidence comes from the landing list: until it answers, nothing is known about it.
+  if (overviewQuery.isLoading || landingQuery.isLoading) {
     return <div className="rounded-[28px] border border-line bg-panel/70 p-8 text-sm text-muted shadow-panel">Loading evidence...</div>;
   }
 
@@ -600,6 +610,7 @@ export default function MemoryEvidencePage() {
         isAnalyzing={startScanMutation.isPending}
         symbolReadiness={symbolReadiness}
         symbolPreparation={symbolPreparation}
+        sourceMissing={sourceMissing}
       />
 
       {confirmationToast ? (

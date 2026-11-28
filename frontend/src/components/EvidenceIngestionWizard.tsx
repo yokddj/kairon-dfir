@@ -1340,13 +1340,12 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
     </div>
   );
 
-  const healthStatus = healthQuery.isLoading
-    ? { label: "Checking systems", tone: "text-muted", dot: "bg-muted" }
-    : healthQuery.data?.critical_ready === false
-      ? { label: "Critical dependency down", tone: "text-danger", dot: "bg-danger" }
-      : healthQuery.data?.ready === false
-        ? { label: "Partial systems ready", tone: "text-amber", dot: "bg-amber" }
-        : { label: "All systems ready", tone: "text-mint", dot: "bg-mint" };
+  // Only a problem is worth a line: a healthy (or still checking) backend says nothing.
+  const healthStatus = healthQuery.data?.critical_ready === false
+    ? { label: "Critical dependency down", tone: "text-danger", dot: "bg-danger" }
+    : healthQuery.data?.ready === false
+      ? { label: "Partial systems ready", tone: "text-amber", dot: "bg-amber" }
+      : null;
 
   if (!open) return null;
 
@@ -1356,7 +1355,7 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
         <div className="flex items-center justify-between gap-3">
           <div>
             <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">{step === 5 ? "Confirm evidence" : step === 6 ? "Memory Preparation" : "Add Evidence"}</p>
-            <p className={`mt-1 inline-flex items-center gap-2 text-xs ${healthStatus.tone}`} data-testid="ingestion-health-chip"><span className={`h-2 w-2 rounded-full ${healthStatus.dot}`} />{healthStatus.label}</p>
+            {healthStatus ? <p className={`mt-1 inline-flex items-center gap-2 text-xs ${healthStatus.tone}`} data-testid="ingestion-health-chip"><span className={`h-2 w-2 rounded-full ${healthStatus.dot}`} />{healthStatus.label}</p> : null}
           </div>
           <button type="button" onClick={handleClose} className="rounded-xl border border-line px-3 py-2 text-xs text-muted">Close</button>
         </div>

@@ -927,6 +927,8 @@ export type CaseListParams = {
 
 export type Evidence = {
   id: string;
+  /** False when the original file or folder is no longer on disk; null when there is no path to check. */
+  source_available?: boolean | null;
   case_id: string;
   original_filename: string;
   stored_path: string;
