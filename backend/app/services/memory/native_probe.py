@@ -170,6 +170,10 @@ def schedule_periodic_reconciliation_if_needed() -> bool:
     from app.core.config import get_settings as _gs
     import redis as _redis
 
+    # The probe is optional and off by default; its worker only runs when it is on. Scheduling
+    # the reconciliation anyway piled tasks up in a queue nobody reads.
+    if not _gs().memory_native_probe_enabled:
+        return False
     try:
         rconn = _redis.Redis.from_url(_gs().redis_url)
     except Exception:
