@@ -213,7 +213,7 @@ async function goToFileStep(cardName: RegExp) {
 }
 
 async function openEvidenceAdvancedOptions() {
-  await userEvent.click(screen.getByText(/Advanced — evidence options/i));
+  await userEvent.click(screen.getByText(/^Options — /i));
   return screen.findByTestId("host-assignment-panel");
 }
 
@@ -495,7 +495,31 @@ describe("EvidenceIngestionWizard", () => {
     expect(within(report).getAllByText("ZIP archive").length).toBeGreaterThan(0);
     expect(within(report).getByText(/artifact collection/)).toBeInTheDocument();
     expect(within(report).getByText(/Fast \(under 2 minutes\)/)).toBeInTheDocument();
-    expect(within(report).getByText("Ready to process")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
+  });
+
+  it("folds classification, pipeline and resources, and keeps only failing checks in view", async () => {
+    createEvidenceUploadSessionMock.mockResolvedValueOnce(sessionResponse({
+      preflight: readyReport({
+        status_checks: [
+          { label: "Storage", ok: true, detail: "Enough space" },
+          { label: "Parser", ok: false, detail: "Parser image missing" },
+        ],
+      }),
+    }));
+    renderWizard();
+    await goToFileStep(/Artifact Collection/);
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(["zip-bytes"], "collection.zip", { type: "application/zip" }));
+    await userEvent.click(screen.getByRole("button", { name: "Inspect evidence" }));
+    await screen.findByTestId("preflight-report");
+
+    const technical = screen.getByTestId("preflight-technical-details");
+    expect(technical).not.toHaveAttribute("open");
+    expect(within(technical).getByText("Processing Pipeline Preview")).toBeInTheDocument();
+    expect(within(technical).getByText("Preflight Resource Check")).toBeInTheDocument();
+    const failing = screen.getByTestId("failing-status-checks");
+    expect(failing).toHaveTextContent("Parser image missing");
+    expect(failing).not.toHaveTextContent("Enough space");
   });
 
   it("labels partitions with friendly sequential numbers and a container-format hint, distinct from logical volumes", async () => {
@@ -639,7 +663,7 @@ describe("EvidenceIngestionWizard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Inspect evidence" }));
 
     expect(await screen.findByTestId("preflight-report")).toBeInTheDocument();
-    expect(screen.getByText("Ready to process")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
@@ -657,7 +681,7 @@ describe("EvidenceIngestionWizard", () => {
     await userEvent.click(screen.getByRole("button", { name: "Inspect evidence" }));
 
     expect(await screen.findByTestId("preflight-report")).toBeInTheDocument();
-    expect(screen.getByText("Ready to process")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
   });
@@ -985,7 +1009,7 @@ describe("EvidenceIngestionWizard", () => {
     await screen.findByTestId("preflight-report");
     await screen.findByRole("heading", { name: "Confirm evidence" });
     expect(screen.queryByTestId("host-required-message")).not.toBeInTheDocument();
-    expect(screen.getByText("Ready to process")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Start Processing" }));
 
     await waitFor(() => expect(promoteEvidenceUploadSessionMock).toHaveBeenCalledWith("case-1", "session-disk", expect.objectContaining({})));
@@ -1459,7 +1483,6 @@ describe("EvidenceIngestionWizard", () => {
     expect(screen.getByTestId("host-required-message")).toHaveTextContent(/This evidence must be associated with a host before processing/i);
     expect(screen.getByTestId("host-assignment-panel")).toBeInTheDocument();
     expect(screen.getByText(/Status:/).parentElement).toHaveTextContent(/action required/i);
-    expect(screen.queryByText("Ready to process")).not.toBeInTheDocument();
     const startButton = screen.getByRole("button", { name: "Start Processing" });
     expect(startButton).toBeDisabled();
     expect(screen.getByTestId("host-assignment-guidance")).toHaveTextContent(/Enter a hostname/i);
@@ -1481,7 +1504,7 @@ describe("EvidenceIngestionWizard", () => {
 
     expect(screen.queryByTestId("host-required-message")).not.toBeInTheDocument();
     expect(screen.getByText(/Assign to host:/).parentElement).toHaveTextContent("WS-01");
-    expect(screen.getByText("Ready to process")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Start Processing" })).toBeEnabled();
   });
 
@@ -1502,7 +1525,7 @@ describe("EvidenceIngestionWizard", () => {
 
     expect(screen.queryByTestId("host-required-message")).not.toBeInTheDocument();
     expect(screen.getByText(/Assign to host:/).parentElement).toHaveTextContent("MEMHOST-01");
-    expect(screen.getByText("Ready to process")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
     await userEvent.click(screen.getByRole("button", { name: "Start Processing" }));
 
     await waitFor(() => expect(createCaseHostMock).toHaveBeenCalledWith("case-1", { host_name: "MEMHOST-01", reason: "Created during evidence ingestion wizard" }));
@@ -1526,7 +1549,6 @@ describe("EvidenceIngestionWizard", () => {
       // Visible without ever opening "Advanced -- evidence options".
       expect(screen.getByTestId("host-required-message")).toHaveTextContent(/This evidence must be associated with a host before processing/i);
       expect(screen.getByTestId("host-assignment-panel")).toBeInTheDocument();
-      expect(screen.queryByText("Ready to process")).not.toBeInTheDocument();
       const startButton = screen.getByRole("button", { name: "Start Processing" });
       expect(startButton).toBeDisabled();
       expect(screen.getByTestId("start-processing-host-reason")).toHaveTextContent(/Select a host before starting processing/i);
@@ -1551,7 +1573,7 @@ describe("EvidenceIngestionWizard", () => {
       await userEvent.selectOptions(within(hostPanel).getByRole("combobox", { name: "Existing host" }), "host-1");
 
       expect(screen.queryByTestId("host-required-message")).not.toBeInTheDocument();
-      expect(screen.getByText("Ready to process")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
       const startButton = screen.getByRole("button", { name: "Start Processing" });
       expect(startButton).toBeEnabled();
 
@@ -1568,7 +1590,7 @@ describe("EvidenceIngestionWizard", () => {
       await screen.findByTestId("preflight-report");
 
       expect(screen.queryByTestId("host-required-message")).not.toBeInTheDocument();
-      expect(screen.getByText("Ready to process")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
       expect(screen.getByRole("button", { name: "Start Processing" })).toBeEnabled();
       // The panel is still reachable (optional), just not forced open.
       expect(await openEvidenceAdvancedOptions()).toBeInTheDocument();
@@ -1587,7 +1609,7 @@ describe("EvidenceIngestionWizard", () => {
       await screen.findByTestId("preflight-report");
       expect(screen.getByTestId("host-assignment-panel")).toBeInTheDocument();
 
-      await userEvent.click(screen.getByText(/Advanced — evidence options/i));
+      await userEvent.click(screen.getByText(/^Options — /i));
 
       expect(screen.getAllByTestId("host-assignment-panel")).toHaveLength(1);
     });
@@ -1606,12 +1628,12 @@ describe("EvidenceIngestionWizard", () => {
       await screen.findByTestId("preflight-report");
       expect(screen.getByTestId("host-assignment-panel")).toBeInTheDocument();
 
-      await userEvent.click(screen.getByText(/Advanced — evidence options/i));
+      await userEvent.click(screen.getByText(/^Options — /i));
 
       expect(screen.getAllByTestId("host-assignment-panel")).toHaveLength(1);
     });
 
-    it("does not show 'Ready to process' while a non-memory host requirement is unmet, and shows it once resolved", async () => {
+    it("keeps Start Processing disabled while a non-memory host requirement is unmet, and enables it once resolved", async () => {
       createEvidenceUploadSessionMock.mockResolvedValue(sessionResponse({
         preflight: readyReport({
           classification: { ...readyReport().classification, category: "collection", platform: "windows", hostname: null },
@@ -1623,15 +1645,15 @@ describe("EvidenceIngestionWizard", () => {
       await userEvent.click(screen.getByRole("button", { name: "Inspect evidence" }));
       await screen.findByTestId("preflight-report");
 
-      expect(screen.queryByText("Ready to process")).not.toBeInTheDocument();
       const statusLine = screen.getByText(/Status:/).parentElement!;
       expect(statusLine).toHaveTextContent(/action required/i);
+      expect(screen.getByRole("button", { name: "Start Processing" })).toBeDisabled();
 
       const hostPanel = screen.getByTestId("host-assignment-panel");
       await userEvent.click(within(hostPanel).getByRole("radio", { name: /Existing host/i }));
       await userEvent.selectOptions(within(hostPanel).getByRole("combobox", { name: "Existing host" }), "host-1");
 
-      expect(screen.getByText("Ready to process")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^(Start Processing|Save Evidence)$/ })).toBeEnabled();
       expect(screen.getByText(/Status:/).parentElement).toHaveTextContent(/ready/i);
     });
   });
