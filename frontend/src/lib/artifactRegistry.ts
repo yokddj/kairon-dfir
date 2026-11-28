@@ -148,3 +148,14 @@ export function artifactOptionsForPlatforms(platforms: string[], options?: { sho
   const selected = new Set(platforms.map((item) => item.toLowerCase()));
   return ARTIFACT_REGISTRY.filter((entry) => entry.platforms.some((platform) => selected.has(platform)) && (!options?.shortcutOnly || entry.platformShortcut)).map((entry) => entry.id);
 }
+
+/**
+ * The indexed artifact.type values behind a view id: the id and its aliases ("evtx" is indexed as
+ * "windows_event"). Startup & Persistence is the registry_persistence documents.
+ */
+export function artifactTypeSearchValues(value: string | null | undefined): string[] {
+  const definition = getArtifactDefinition(value);
+  if (!definition) return value ? [String(value)] : [];
+  if (definition.id === "startup_persistence") return ["registry_persistence"];
+  return [definition.id, ...(definition.aliases ?? [])];
+}

@@ -8,7 +8,6 @@ import {
   FileArchive,
   Fingerprint,
   Flag,
-  FolderSearch2,
   FolderTree,
   GitCommitHorizontal,
   Home,
@@ -62,7 +61,6 @@ const INVESTIGATION_ITEMS: NavItem[] = [
     section: "Explore",
     description: "Raw, broad event timeline across every indexed artifact -- use this for open-ended exploration.",
   },
-  { to: "/cases/:caseId/artifacts", label: "Artifact Views", icon: FolderSearch2, requiresCase: true, section: "Explore" },
   {
     to: "/cases/:caseId/tables",
     label: "Source Tables",

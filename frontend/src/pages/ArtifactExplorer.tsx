@@ -90,13 +90,6 @@ const SERVER_SORTABLE_FIELDS = new Set<string>([
 // under artifact.type "windows_event"). Filtering by event.type instead of
 // artifact.type is what lets the "DNS" view catch both.
 const DNS_EVENT_TYPES = ["dns_query", "dns_query_failed", "dns_cache_entry", "dns_config", "sysmon_dns_query"];
-const EZ_BACKENDS: Record<string, { tool: string; backend: string; note: string }> = {
-  lnk: { tool: "LECmd", backend: "lecmd_csv", note: "Lower coverage on HOSTA benchmark, richer target and argument fields." },
-  jumplist: { tool: "JLECmd", backend: "jlecmd_csv", note: "Lower coverage on HOSTA benchmark, richer AppId, MRU and target fields." },
-  amcache: { tool: "AmcacheParser", backend: "amcacheparser_csv", note: "Richer path, hash, publisher and version fields." },
-  shimcache: { tool: "AppCompatCacheParser", backend: "appcompatcacheparser_csv", note: "Richer path, order and timestamp fields." },
-  appcompat: { tool: "AppCompatCacheParser", backend: "appcompatcacheparser_csv", note: "Richer path, order and timestamp fields." },
-};
 
 function riskLabel(score: number): string {
   if (score >= 70) return "High";
@@ -979,19 +972,6 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
       });
     },
   });
-  const ezConfig = EZ_BACKENDS[artifactType];
-  const ezRebuild = useMutation({
-    mutationFn: async () => {
-      if (!evidenceIdFilter || !artifactType || !ezConfig) {
-        throw new Error("Select an evidence and supported artifact type first.");
-      }
-      return api.rebuildEvidenceCoreEzArtifact(evidenceIdFilter, artifactType === "appcompat" ? "shimcache" : artifactType, { force: true });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["artifact-explorer"] });
-    },
-  });
-
   useEffect(() => {
     setPage(1);
   }, [artifactName, artifactTypeFilter, backendVariant, caseId, pageSize, query, searchMode, timeFrom, timeTo, persistenceType, persistenceSource, persistenceSuspiciousOnly, persistenceRiskMin, motwZoneId, motwExtension, motwRiskMin, emailType, emailClient, emailInterestingOnly, emailRiskMin]);
@@ -1217,36 +1197,6 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
           <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-amber-100">
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber-200">Prefetch backend</p>
             <p className="mt-2">Internal prefetch_raw is active. PECmd is installed, but raw .pf parsing on this Linux runtime requires Windows decompression support, so the advanced PECmd rebuild action is disabled.</p>
-          </div>
-        ) : null}
-        {ezConfig && !embedded ? (
-          <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Backend</span>
-              <span className="rounded-full border border-line bg-panel px-3 py-1.5 text-xs text-muted">Internal default</span>
-              <span className="rounded-full border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs text-accent">EZ advanced: {ezConfig.tool}</span>
-              <button
-                type="button"
-                disabled={!evidenceIdFilter || ezRebuild.isPending}
-                onClick={() => {
-                  if (!window.confirm(`Run ${ezConfig.tool} advanced rebuild for this evidence? Default/internal documents will be preserved.`)) return;
-                  ezRebuild.mutate();
-                }}
-                className="rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink disabled:opacity-50"
-              >
-                {ezRebuild.isPending ? "Queueing rebuild..." : `Run ${ezConfig.tool} rebuild`}
-              </button>
-              <button type="button" onClick={() => setBackendVariant("advanced")} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm text-muted">
-                View EZ results
-              </button>
-              <button type="button" onClick={() => setBackendVariant("all")} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm text-muted">
-                Compare
-              </button>
-            </div>
-            <p className="mt-3 text-sm text-muted">{ezConfig.note} Advanced rebuilds are scoped to the selected evidence and Search default results stay on the internal backend.</p>
-            {!evidenceIdFilter ? <p className="mt-2 text-sm text-amber-300">Select an evidence to run an EZ rebuild.</p> : null}
-            {ezRebuild.isSuccess ? <p className="mt-2 text-sm text-emerald-300">Rebuild queued. Switch to EZ advanced only after the worker finishes.</p> : null}
-            {ezRebuild.isError ? <p className="mt-2 text-sm text-red-300">{ezRebuild.error instanceof Error ? ezRebuild.error.message : "Could not queue EZ rebuild."}</p> : null}
           </div>
         ) : null}
         {(USER_ACTIVITY_TYPES.has(artifactType) || artifactType === "user_activity") ? (

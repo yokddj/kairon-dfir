@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 import type { ProblematicArtifact } from "../../api/client";
-import { artifactLabel, canonicalArtifactView } from "../../lib/artifactRegistry";
+import { artifactLabel } from "../../lib/artifactRegistry";
 import { formatProblematicStatusLabel } from "../../lib/evidenceDetailFormatting";
 import type { ProblemBuckets } from "../../lib/evidenceStatus";
 
@@ -71,7 +71,7 @@ export default function EvidenceResults({
             {families.map(([type, count]) => (
               <li key={type} className="border-b border-line/60">
                 <Link
-                  to={`/cases/${caseId}/artifacts?${scope}&artifact_type=${encodeURIComponent(canonicalArtifactView(type))}`}
+                  to={`/cases/${caseId}/search?${scope}&artifact_type=${encodeURIComponent(type)}`}
                   className="flex items-center justify-between gap-3 py-2 text-sm text-ink hover:text-accent"
                 >
                   <span className="truncate">{artifactLabel(type)}</span>

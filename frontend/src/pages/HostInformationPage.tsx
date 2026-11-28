@@ -85,7 +85,7 @@ function searchHref(caseId: string, hostId: string, query?: string | null): stri
 function artifactHref(caseId: string, query?: string | null): string {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
-  return `/cases/${caseId}/artifacts${params.size ? `?${params.toString()}` : ""}`;
+  return `/cases/${caseId}/search${params.size ? `?${params.toString()}` : ""}`;
 }
 
 function ObservationCard({ caseId, kind, observation }: { caseId: string; kind: "supporting" | "conflicting" | "invalid"; observation: HostFactObservation }) {

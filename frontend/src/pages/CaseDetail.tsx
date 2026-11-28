@@ -21,7 +21,6 @@ function redirectTargetForTab(tab: string, caseId: string): string | null {
       return `/cases/${caseId}/overview`;
     case "artifacts":
     case "artifact_explorer":
-      return `/cases/${caseId}/artifacts`;
     case "search":
       return `/cases/${caseId}/search`;
     case "process_tree":

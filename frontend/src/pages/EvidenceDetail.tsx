@@ -11,6 +11,7 @@ import DeleteEvidenceDialog from "../components/evidence/DeleteEvidenceDialog";
 import EvidenceResults from "../components/evidence/EvidenceResults";
 import FamilySelection, { familiesFromCandidates } from "../components/evidence/FamilySelection";
 import HostPicker from "../components/evidence/HostPicker";
+import EzReparse from "../components/evidence/EzReparse";
 import OptionalIndexing from "../components/evidence/OptionalIndexing";
 import ProcessingPanel from "../components/evidence/ProcessingPanel";
 import ReprocessDialog from "../components/evidence/ReprocessDialog";
@@ -242,7 +243,6 @@ export default function EvidenceDetail() {
   const openIn = [
     { label: "Search", to: `/cases/${caseId}/search?${scope}&tab=results` },
     { label: "Timeline", to: `/cases/${caseId}/search?${scope}&view=timeline&sort=@timestamp&order=asc` },
-    { label: "Artifact views", to: `/cases/${caseId}/artifacts?${scope}` },
     ...(hasCommands ? [{ label: "Command history", to: commandHistoryRoute(caseId, new URLSearchParams({ evidence_id: evidenceId })) }] : []),
     { label: "Findings", to: `/cases/${caseId}/findings?${scope}` },
     { label: "Report", to: `/cases/${caseId}/reports?${scope}` },
@@ -349,7 +349,14 @@ export default function EvidenceDetail() {
           problems={problems}
           onRetry={(ids) => retry.mutate(ids)}
           retryBusy={retry.isPending}
-          extra={evidence.effective_platform === "windows" ? <OptionalIndexing evidenceId={evidenceId} locked={working} /> : null}
+          extra={
+            evidence.effective_platform === "windows" ? (
+              <>
+                <OptionalIndexing evidenceId={evidenceId} locked={working} />
+                <EzReparse caseId={caseId} evidenceId={evidenceId} artifactTypeCounts={artifactTypeCounts} locked={working} />
+              </>
+            ) : null
+          }
         />
       ) : null}
 

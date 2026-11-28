@@ -102,8 +102,8 @@ describe("CaseDetail legacy tab redirects", () => {
   it.each([
     ["overview", "overview-page"],
     ["search", "search-page"],
-    ["artifacts", "artifacts-page"],
-    ["artifact_explorer", "artifacts-page"],
+    ["artifacts", "search-page"],
+    ["artifact_explorer", "search-page"],
     ["process_tree", "process-graph-page"],
     ["investigation_timeline", "incident-timeline-page"],
     ["detections", "detections-page"],

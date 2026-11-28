@@ -125,10 +125,10 @@ describe("registry-driven sidebar", () => {
     const labels = (title: string) => within(screen.getByTestId(`sidebar-section-${title}`)).getAllByRole("link").map((link) => link.textContent);
     await screen.findByTestId("sidebar-section-case");
     expect(labels("case")).toEqual(["Overview", "Evidence", "Host Information"]);
-    expect(labels("explore")).toEqual(["Search", "Timeline", "Artifact Views", "Source Tables"]);
+    expect(labels("explore")).toEqual(["Search", "Timeline", "Source Tables"]);
     expect(labels("activity")).toEqual(["Command History", "Lateral Movement"]);
     expect(labels("report")).toEqual(["Incident Timeline", "Detections", "Findings", "Reports"]);
-    expect(screen.getByRole("link", { name: "Artifact Views" })).toHaveAttribute("href", "/cases/case-1/artifacts");
+    expect(screen.queryByRole("link", { name: "Artifact Views" })).not.toBeInTheDocument();
   });
 
   it("puts the evidence-specific views in Activity, in a fixed order", async () => {
@@ -216,7 +216,7 @@ describe("registry-driven sidebar", () => {
   it("renders an empty registry with only the views every case has", async () => {
     getCaseCapabilitiesMock.mockResolvedValue(registry());
     renderSidebar();
-    expect(await screen.findByRole("link", { name: "Artifact Views" })).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Search" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Memory" })).not.toBeInTheDocument();
   });
 

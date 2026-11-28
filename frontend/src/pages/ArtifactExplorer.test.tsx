@@ -610,12 +610,11 @@ describe("ArtifactExplorer", () => {
     expect(screen.getByRole("button", { name: "OpenSaveMRU" })).toBeInTheDocument();
   });
 
-  it("shows advanced EZ rebuild controls for supported artifacts", async () => {
+  it("no longer offers EZ rebuilds: they are an action of the evidence", async () => {
     renderPage("/cases/case-1/artifact-search?artifact_type=amcache&evidence_id=ev-1");
-    expect(await screen.findByText(/EZ advanced: AmcacheParser/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Run AmcacheParser rebuild/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /View EZ results/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Compare/i })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Artifact Views" })).toBeInTheDocument();
+    expect(screen.queryByText(/EZ advanced/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /rebuild/i })).not.toBeInTheDocument();
   });
 
   it("explains why PECmd rebuild is disabled for Prefetch", async () => {
