@@ -48,6 +48,8 @@ type Props = {
   symbolReadiness?: MemorySymbolReadiness | null;
   symbolPreparation?: MemorySymbolPreparation | null;
   catalogue?: MemoryAnalysisCatalogue | null;
+  /** The memory image is no longer on disk: past results stay, nothing new can run. */
+  sourceMissing?: boolean;
 };
 
 function shortId(id: string): string {
@@ -82,6 +84,7 @@ export function MemoryEvidenceHeader({
   symbolReadiness,
   symbolPreparation,
   catalogue,
+  sourceMissing = false,
 }: Props) {
   const [copied, setCopied] = useState(false);
 
@@ -226,6 +229,7 @@ export function MemoryEvidenceHeader({
         </div>
         <div className="flex flex-col items-end gap-2">
           <div className="flex flex-wrap gap-2">
+            {sourceMissing ? null : (
             <button
               type="button"
               onClick={isFirstAnalysis && onAnalyzeMemory ? onAnalyzeMemory : onOpenCatalogue}
@@ -236,6 +240,7 @@ export function MemoryEvidenceHeader({
             >
               {isAnalyzing ? "Starting analysis..." : headerLabel}
             </button>
+            )}
             <button
               type="button"
               onClick={onViewHistory}
@@ -253,6 +258,16 @@ export function MemoryEvidenceHeader({
           </div>
         </div>
       </div>
+
+      {sourceMissing ? (
+        <div
+          className="mt-3 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3 text-xs text-amber-100"
+          data-testid="memory-source-missing"
+        >
+          <p className="font-semibold text-ink">The memory image is no longer on disk.</p>
+          <p className="mt-1">The results already produced stay available. Upload the image again to run new analyses.</p>
+        </div>
+      ) : null}
 
       {isHistorical ? (
         <div

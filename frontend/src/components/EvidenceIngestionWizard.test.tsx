@@ -203,7 +203,6 @@ function renderWizard(props: Partial<React.ComponentProps<typeof EvidenceIngesti
 }
 
 async function passHealthCheck() {
-  await screen.findByTestId("ingestion-health-chip");
   await screen.findByRole("heading", { name: "Select Evidence" });
 }
 
@@ -283,7 +282,9 @@ describe("EvidenceIngestionWizard", () => {
   it("shows Select Evidence immediately when critical dependencies are ready", async () => {
     renderWizard();
     expect(await screen.findByRole("heading", { name: "Select Evidence" })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId("ingestion-health-chip")).toHaveTextContent("All systems ready"));
+    // A healthy backend shows no status line at all.
+    await waitFor(() => expect(getIngestionReadinessMock).toHaveBeenCalled());
+    expect(screen.queryByTestId("ingestion-health-chip")).not.toBeInTheDocument();
   });
 
   it("keeps Select Evidence available when only non-critical dependencies warn", async () => {

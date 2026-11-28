@@ -213,6 +213,8 @@ export default function EvidenceDetail() {
   const ready = view.state === "ready";
   const failures = problems.failures.length;
   const browsable = Boolean(evidence.disk_image) || isBrowsableCollection(evidence);
+  // Re-indexing and integrity checks read the original; without it they can only fail.
+  const sourceMissing = evidence.source_available === false;
 
   const statusLabel = ready && failures ? `Ready · ${failures} failed` : STATE_LABEL[view.state];
   const statusTone = ready && failures ? "border-amber/30 bg-amber/10 text-amber" : STATE_TONE[view.state];
@@ -224,15 +226,15 @@ export default function EvidenceDetail() {
         : { kind: "link" as const, label: "Search this evidence", to: `/cases/${caseId}/search?${scope}&tab=results` }
       : view.state === "not_indexed"
         ? { kind: "button" as const, label: startIndexing.isPending ? "Starting…" : "Start indexing", onClick: () => startIndexing.mutate(), disabled: startIndexing.isPending || planQuery.data?.can_run === false }
-        : view.state === "failed"
+        : view.state === "failed" && !sourceMissing
           ? { kind: "button" as const, label: "Re-index…", onClick: () => setDialog("reprocess"), disabled: false }
           : null;
 
   const menu: MenuItem[] = [
-    { kind: "button", label: "Re-index…", onSelect: () => setDialog("reprocess"), disabled: working },
+    ...(sourceMissing ? [] : [{ kind: "button" as const, label: "Re-index…", onSelect: () => setDialog("reprocess"), disabled: working }]),
     ...(browsable ? [{ kind: "link" as const, label: "Browse files", to: diskFilesRoute(caseId, evidenceId) }] : []),
     { kind: "link", label: "Add finding", to: `/cases/${caseId}/findings?create=1&${scope}&title=${encodeURIComponent("Evidence note")}&source_view=evidence${evidence.host_id ? `&host_id=${encodeURIComponent(evidence.host_id)}` : ""}` },
-    { kind: "button", label: "Verify integrity", onSelect: () => verifyIntegrity.mutate(), disabled: verifyIntegrity.isPending },
+    ...(sourceMissing ? [] : [{ kind: "button" as const, label: "Verify integrity", onSelect: () => verifyIntegrity.mutate(), disabled: verifyIntegrity.isPending }]),
     { kind: "button", label: "Export manifest", onSelect: () => exportManifest.mutate(), disabled: exportManifest.isPending },
     { kind: "button", label: "Delete evidence", onSelect: () => setDialog("delete"), danger: true },
   ];
@@ -287,6 +289,15 @@ export default function EvidenceDetail() {
           </nav>
         ) : null}
       </header>
+
+      {sourceMissing ? (
+        <div className="rounded-2xl border border-amber/40 bg-amber/10 p-4 text-sm" role="status" data-testid="evidence-source-missing">
+          <p className="font-semibold text-amber">The original {isMemory ? "memory image" : "file"} is no longer on disk</p>
+          <p className="mt-1 text-ink">
+            The results already produced stay available. Re-indexing{isMemory ? ", new memory analyses" : ""} and integrity checks need it: upload it again to use them.
+          </p>
+        </div>
+      ) : null}
 
       {archiveTruncation ? (
         <div className="rounded-2xl border border-warning/40 bg-warning/10 p-4 text-sm" role="alert" data-testid="evidence-archive-truncated">

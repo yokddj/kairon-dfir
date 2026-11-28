@@ -14,7 +14,7 @@ import Timeline from "../components/Timeline";
 import { useActiveCase } from "../context/ActiveCaseContext";
 import { useHostContext } from "../hooks/useHostContext";
 import DeleteCaseDialog from "../components/DeleteCaseDialog";
-import { memoryEvidenceRoute } from "../lib/canonicalRoutes";
+import { evidenceRoute, memoryEvidenceRoute } from "../lib/canonicalRoutes";
 import { evidenceTypeLabel } from "../lib/evidenceDetailFormatting";
 import { useInvestigationBreadcrumbs } from "../lib/useInvestigationBreadcrumbs";
 
@@ -528,7 +528,7 @@ export default function CaseDetail() {
             <p className="mt-6 font-mono text-xs uppercase tracking-[0.18em] text-accent">Recent evidences</p>
             <div className="mt-4 space-y-3">
               {(evidencesQuery.data ?? []).slice(0, 6).map((item) => (
-                <Link key={item.id} to={`/evidences/${item.id}`} className="flex items-center justify-between rounded-2xl border border-line bg-abyss/70 px-4 py-3">
+                <Link key={item.id} to={evidenceRoute(item)} className="flex items-center justify-between rounded-2xl border border-line bg-abyss/70 px-4 py-3">
                   <div>
                     <p className="text-sm">{item.original_filename}</p>
                     <p className="mt-1 font-mono text-xs text-muted">{evidenceTypeLabel(item.evidence_type)}</p>
@@ -555,7 +555,7 @@ export default function CaseDetail() {
             const detectedHost = item.detected_host || item.provided_host || "-";
             const mismatch = Boolean(item.host_id && detectedHost !== "-" && assignedHostName !== detectedHost);
             return (
-            <Link key={item.id} to={`/evidences/${item.id}`} className="flex items-center justify-between gap-4 rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
+            <Link key={item.id} to={evidenceRoute(item)} className="flex items-center justify-between gap-4 rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
               <div className="min-w-0">
                 <p className="text-base font-semibold">{item.original_filename}</p>
                 <p className="mt-1 font-mono text-xs text-muted">{item.sha256}</p>
@@ -668,7 +668,7 @@ export default function CaseDetail() {
                     <div className="rounded-2xl border border-line bg-abyss/60 p-3"><p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">Parsers failed</p><p className="mt-1 text-sm text-danger">{selectedProcessing.failed_parser_count}</p></div>
                   </div>
                   <div className="mt-4 flex flex-wrap gap-2">
-                    <Link to={`/evidences/${selectedProcessing.evidence_id}`} className="rounded-xl border border-line bg-abyss/70 px-3 py-2 text-xs text-muted" data-testid="processing-detail-open-evidence">Open evidence</Link>
+                    <Link to={evidenceRoute({ id: selectedProcessing.evidence_id, case_id: caseId, evidence_type: selectedProcessing.evidence_type })} className="rounded-xl border border-line bg-abyss/70 px-3 py-2 text-xs text-muted" data-testid="processing-detail-open-evidence">Open evidence</Link>
                     {selectedProcessing.artifact_count > 0 ? (
                       <Link to={`/cases/${caseId}/artifacts?evidence_id=${selectedProcessing.evidence_id}`} className="rounded-xl border border-line bg-abyss/70 px-3 py-2 text-xs text-muted" data-testid="processing-detail-open-artifacts">Open artifacts</Link>
                     ) : (

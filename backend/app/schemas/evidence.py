@@ -1,4 +1,5 @@
 from datetime import datetime
+from pathlib import Path
 
 from pydantic import BaseModel, model_validator
 
@@ -22,6 +23,21 @@ class EvidenceCompanionRead(BaseModel):
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+def _source_available(stored_path: object) -> bool | None:
+    raw = str(stored_path or "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        from app.core.config import get_settings
+
+        path = get_settings().backend_data_dir / path
+    try:
+        return path.exists()
+    except OSError:
+        return False
 
 
 class EvidenceRead(BaseModel):
@@ -79,6 +95,8 @@ class EvidenceRead(BaseModel):
     error_log: dict
     created_at: datetime
     processed_at: datetime | None
+    # Whether the original file or folder is still on disk; None when there is no path to check.
+    source_available: bool | None = None
 
     model_config = {"from_attributes": True}
 
@@ -139,6 +157,7 @@ class EvidenceRead(BaseModel):
         if disk_image is not None:
             data["disk_image"] = DiskImageRead.model_validate(disk_image)
         data["ingest_metadata"] = metadata
+        data["source_available"] = _source_available(data.get("stored_path"))
         parser_errors = error_log.get("errors") if isinstance(error_log.get("errors"), list) else []
         data["parser_errors"] = parser_errors
         data["bulk_index_errors"] = [item for item in parser_errors if "bulk" in str(item).lower() or "opensearch" in str(item).lower()]

@@ -210,6 +210,32 @@ describe("Header label v1", () => {
     expect(await screen.findByText(/Re-run analysis/)).toBeInTheDocument();
   });
 
+  it("8b) without the image on disk the header offers no new analysis and says why", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={qc}>
+          <MemoryEvidenceHeader
+            caseId={CASE}
+            evidence={makeEvidence()}
+            activeResult={null}
+            family="processes"
+            historicalRunId={null}
+            onViewHistory={vi.fn()}
+            onReturnToLatest={vi.fn()}
+            onOpenCatalogue={vi.fn()}
+            symbolPreparation={null}
+            catalogue={completedCatalogue}
+            sourceMissing
+          />
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId("memory-source-missing")).toHaveTextContent("no longer on disk");
+    expect(screen.queryByText(/Re-run analysis/)).not.toBeInTheDocument();
+    expect(screen.getByText("View analysis history")).toBeInTheDocument();
+  });
+
   it("9) platform_not_identified preparation does not disable Run analysis", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
     const onOpenCatalogue = vi.fn();

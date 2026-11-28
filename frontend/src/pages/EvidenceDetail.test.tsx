@@ -220,6 +220,16 @@ describe("EvidenceDetail", () => {
     expect(screen.getByRole("button", { name: "Re-index…" })).toBeInTheDocument();
   });
 
+  it("says when the original file is gone and drops the actions that need it", async () => {
+    setup({ ev: evidence({ source_available: false }) });
+    expect(await screen.findByTestId("evidence-source-missing")).toHaveTextContent("no longer on disk");
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items).not.toContain("Re-index…");
+    expect(items).not.toContain("Verify integrity");
+    expect(items).toContain("Delete evidence");
+  });
+
   it("keeps secondary actions in one menu and requires DELETE to delete", async () => {
     mocks.deleteEvidence.mockResolvedValue({});
     setup();
