@@ -14,7 +14,8 @@ import { zipFolder } from "../lib/folderZip";
 import { hashBlob } from "../lib/sha256";
 
 type IntakeType = "disk_image" | "memory_dump" | "artifact_collection" | "folder" | "server_path";
-type WizardStep = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+// 4 = select, 5 = confirm, 6 = memory preparation (the numbers are kept from older steps).
+type WizardStep = 4 | 5 | 6;
 type ProcessingMode = "recommended" | "custom" | "skip";
 type AcquisitionSource = "files" | "server_path" | "s3" | "azure_blob";
 type HostChoice = "auto" | "__create__" | "__unassigned__" | string;
@@ -1287,7 +1288,6 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
   // (e.g. the instant a host is picked), or React unmounts/remounts the
   // panel out from under the very selection the analyst is making.
   const hostRequirementBlocking = hostAssignmentBlockingReason !== null;
-  const readyToProcess = !ingestablePreflightReports.some((report) => report.diagnostics.length) && !hostRequirementBlocking;
 
   const hostAssignmentPanel = (
     <div className="rounded-2xl border border-line bg-abyss/60 p-3" data-testid="host-assignment-panel">
@@ -1835,12 +1835,12 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
                       </div>
                     ) : null}
                     {decisiveSignals.length ? (
-                      <div className="mt-3">
-                        <p className="text-xs text-muted">Decisive signals</p>
+                      <details className="mt-3" data-testid="decisive-signals">
+                        <summary className="cursor-pointer text-xs text-muted">Why Kairon thinks so</summary>
                         <div className="mt-1 flex flex-wrap gap-1.5">
                           {decisiveSignals.slice(0, 4).map((signal) => <span key={signal} className="rounded-full border border-mint/30 bg-mint/10 px-2 py-0.5 text-xs text-mint">{signal}</span>)}
                         </div>
-                      </div>
+                      </details>
                     ) : null}
                     {conflictingSignals.length ? (
                       <div className="mt-3">
@@ -1887,104 +1887,13 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
               })}
             </div>
 
-            <div className="mt-4 rounded-2xl border border-line bg-abyss/60 p-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Evidence Classification</p>
-              <p className="mt-2 text-sm text-ink">{[...preflight.classification.chain, preflight.classification.platform !== "unknown" ? preflight.classification.platform : null].filter(Boolean).join(" → ")}</p>
-              <div className="mt-3 grid gap-2 text-sm text-muted sm:grid-cols-2">
-                <p>Evidence type: <span className="text-ink">{preflight.classification.category}</span></p>
-                {preflight.classification.container ? <p>Container: <span className="text-ink">{preflight.classification.container}</span></p> : null}
-                {preflight.classification.contained_object ? <p>Contained object: <span className="text-ink">{preflight.classification.contained_object}</span></p> : null}
-                {preflight.classification.hostname ? <p>Hostname: <span className="text-ink">{preflight.classification.hostname}</span></p> : null}
-                {preflight.classification.distro ? <p>Distribution: <span className="text-ink">{preflight.classification.distro}{preflight.classification.version ? ` (${preflight.classification.version})` : ""}</span></p> : null}
-                {/* "Volumes" and "Partitions" are the same count today (Kairon
-                    discovers physical partitions only -- see Partition
-                    Discovery below); showing both labels for one number was
-                    confusing, so only the more precise term is shown. Logical
-                    volumes are counted separately -- they are not partitions. */}
-                {preflight.classification.partitions !== null ? <p>Partitions: <span className="text-ink">{preflight.classification.partitions}</span></p> : null}
-                {preflight.classification.logical_volumes !== null ? <p>Logical volumes: <span className="text-ink">{preflight.classification.logical_volumes}</span></p> : null}
-                {preflight.classification.filesystems.length ? <p>Filesystems: <span className="text-ink">{preflight.classification.filesystems.join(", ")}</span></p> : null}
-                {preflight.classification.installations !== null ? <p>Installations: <span className="text-ink">{preflight.classification.installations}</span></p> : null}
-                <p>Confidence: <span className="text-ink">{preflight.classification.confidence}</span></p>
-              </div>
-              {preflight.classification.expected_parsers.length ? (
-                <div className="mt-3">
-                  <p className="text-xs text-muted">Expected artifact families</p>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {preflight.classification.expected_parsers.map((parser) => (
-                      <span key={parser} className="rounded-full border border-mint/30 bg-mint/10 px-2 py-0.5 text-xs text-mint">&#10003; {parser}</span>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              {preflight.classification.warnings.length ? (
-                <div className="mt-3 space-y-1">
-                  {preflight.classification.warnings.map((warning) => (
-                    <p key={warning.message} className={`text-xs ${warning.severity === "recommendation" ? "text-amber" : "text-muted"}`}>
-                      {warning.severity === "recommendation" ? "Recommendation" : "Information"}: {warning.message}
-                    </p>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-
-            {preflight.classification.volume_diagnostics.length ? (
-              <div className="mt-4 rounded-2xl border border-line bg-abyss/60 p-4" data-testid="volume-diagnostics">
-                <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Partition Discovery</p>
-                <p className="mt-1 text-xs text-muted">Per-partition detection results -- explains which partitions contributed to the classification above, and why any that didn't could not be read. When a partition is an LVM container, any logical volumes Kairon discovered and processed inside it are listed beneath it.</p>
-                <div className="mt-3 space-y-2">
-                  {preflight.classification.volume_diagnostics.map((volume) => {
-                    const isLogicalVolume = volume.kind === "logical_volume";
-                    const containerNumber = volume.container_volume_id !== null ? partitionDisplayNumbers.get(volume.container_volume_id) : undefined;
-                    const label = isLogicalVolume ? `Logical Volume${volume.name ? ` — ${volume.name}` : ""}` : `Partition ${partitionDisplayNumbers.get(volume.volume_id) ?? "?"}`;
-                    return (
-                      <div
-                        key={volume.volume_id}
-                        className={`rounded-xl border px-3 py-2 text-sm ${volume.ok ? "border-mint/30 bg-mint/10" : "border-amber/30 bg-amber/10"} ${isLogicalVolume ? "ml-4 border-l-2 border-l-line" : ""}`}
-                        data-testid="volume-diagnostic-row"
-                      >
-                        <p className={`font-semibold ${volume.ok ? "text-mint" : "text-amber"}`}>
-                          {volume.ok ? "✓" : "⚠"} {label}
-                          {isLogicalVolume && containerNumber !== undefined ? ` (inside Partition ${containerNumber})` : ""}
-                          {volume.size_bytes !== null ? ` · ${bytes(volume.size_bytes)}` : ""}
-                          {volume.filesystem ? ` · ${volume.filesystem}` : ""}
-                        </p>
-                        <p className="mt-1 text-xs text-muted">{volume.explanation}</p>
-                        {volume.detected_signature ? (
-                          <p className="mt-1 text-xs text-muted">Container format: <span className="text-ink">{volume.detected_signature}</span></p>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
+            {preflight.status_checks.some((check) => !check.ok) ? (
+              <div className="mt-4 space-y-2" data-testid="failing-status-checks">
+                {preflight.status_checks.filter((check) => !check.ok).map((check) => (
+                  <p key={check.label} className="text-sm text-danger">⚠ {check.label}: {check.detail}</p>
+                ))}
               </div>
             ) : null}
-
-            <div className="mt-4 rounded-2xl border border-line bg-abyss/60 p-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Processing Pipeline Preview</p>
-              <p className="mt-2 text-sm text-ink">{preflight.pipeline_preview.join(" → ")}</p>
-            </div>
-
-            <div className="mt-4 rounded-2xl border border-line bg-abyss/60 p-4">
-              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Preflight Resource Check</p>
-              <div className="mt-3 grid gap-2 text-sm text-muted sm:grid-cols-2">
-                <p>File size: <span className="text-ink">{bytes(preflight.resource_check.file_size_bytes)}</span></p>
-                {preflight.resource_check.estimated_extracted_bytes !== null ? <p>Estimated disk usage: <span className="text-ink">{bytes(preflight.resource_check.estimated_final_size_bytes)}</span></p> : null}
-                {preflight.resource_check.estimated_temp_storage_bytes !== null ? <p>Estimated temporary storage: <span className="text-ink">{bytes(preflight.resource_check.estimated_temp_storage_bytes)}</span></p> : null}
-                <p>Available storage: <span className="text-ink">{bytes(preflight.resource_check.available_disk_space_bytes)}</span></p>
-                <p>Estimated duration: <span className="text-ink">{durationBucketLabel(preflight.resource_check.estimated_duration_bucket) ?? "unknown"}</span></p>
-                {preflight.resource_check.estimated_artifact_count !== null ? <p>Estimated artifact count: <span className="text-ink">{preflight.resource_check.estimated_artifact_count}</span></p> : null}
-                <p>Upload limit: <span className="text-ink">{bytes(preflight.resource_check.configured_upload_limit_bytes)}</span></p>
-              </div>
-            </div>
-
-            <div className="mt-4 space-y-2">
-              {preflight.status_checks.map((check) => (
-                <p key={check.label} className={`text-sm ${check.ok ? "text-mint" : "text-danger"}`}>
-                  {check.ok ? "✔" : "⚠"} {check.label}: {check.detail}
-                </p>
-              ))}
-            </div>
 
             {hostRequirementBlocking ? (
               <div className="mt-4 rounded-2xl border border-amber/40 bg-amber/10 p-4" data-testid="host-required-message">
@@ -2026,8 +1935,6 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
                   </div>
                 ))}
               </div>
-            ) : readyToProcess ? (
-              <p className="mt-4 text-sm font-semibold text-mint">Ready to process</p>
             ) : null}
 
             {passwordProtectedReports.length ? (
@@ -2052,8 +1959,111 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
               </div>
             ) : null}
 
+            <details className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4" data-testid="preflight-technical-details">
+              <summary className="cursor-pointer text-xs uppercase tracking-[0.16em] text-muted">Technical details — classification, partitions, pipeline, resources</summary>
+            <div className="mt-3 rounded-2xl border border-line bg-abyss/60 p-4">
+              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Evidence Classification</p>
+              <p className="mt-2 text-sm text-ink">{[...preflight.classification.chain, preflight.classification.platform !== "unknown" ? preflight.classification.platform : null].filter(Boolean).join(" → ")}</p>
+              <div className="mt-3 grid gap-2 text-sm text-muted sm:grid-cols-2">
+                <p>Evidence type: <span className="text-ink">{preflight.classification.category}</span></p>
+                {preflight.classification.container ? <p>Container: <span className="text-ink">{preflight.classification.container}</span></p> : null}
+                {preflight.classification.contained_object ? <p>Contained object: <span className="text-ink">{preflight.classification.contained_object}</span></p> : null}
+                {preflight.classification.hostname ? <p>Hostname: <span className="text-ink">{preflight.classification.hostname}</span></p> : null}
+                {preflight.classification.distro ? <p>Distribution: <span className="text-ink">{preflight.classification.distro}{preflight.classification.version ? ` (${preflight.classification.version})` : ""}</span></p> : null}
+                {/* "Volumes" and "Partitions" are the same count today (Kairon
+                    discovers physical partitions only -- see Partition
+                    Discovery below); showing both labels for one number was
+                    confusing, so only the more precise term is shown. Logical
+                    volumes are counted separately -- they are not partitions. */}
+                {preflight.classification.partitions !== null ? <p>Partitions: <span className="text-ink">{preflight.classification.partitions}</span></p> : null}
+                {preflight.classification.logical_volumes !== null ? <p>Logical volumes: <span className="text-ink">{preflight.classification.logical_volumes}</span></p> : null}
+                {preflight.classification.filesystems.length ? <p>Filesystems: <span className="text-ink">{preflight.classification.filesystems.join(", ")}</span></p> : null}
+                {preflight.classification.installations !== null ? <p>Installations: <span className="text-ink">{preflight.classification.installations}</span></p> : null}
+                <p>Confidence: <span className="text-ink">{preflight.classification.confidence}</span></p>
+              </div>
+              {preflight.classification.expected_parsers.length ? (
+                <div className="mt-3">
+                  <p className="text-xs text-muted">Expected artifact families</p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {preflight.classification.expected_parsers.map((parser) => (
+                      <span key={parser} className="rounded-full border border-mint/30 bg-mint/10 px-2 py-0.5 text-xs text-mint">&#10003; {parser}</span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              {preflight.classification.warnings.length ? (
+                <div className="mt-3 space-y-1">
+                  {preflight.classification.warnings.map((warning) => (
+                    <p key={warning.message} className={`text-xs ${warning.severity === "recommendation" ? "text-amber" : "text-muted"}`}>
+                      {warning.severity === "recommendation" ? "Recommendation" : "Information"}: {warning.message}
+                    </p>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            {preflight.classification.volume_diagnostics.length ? (
+              <div className="mt-3 rounded-2xl border border-line bg-abyss/60 p-4" data-testid="volume-diagnostics">
+                <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Partition Discovery</p>
+                <p className="mt-1 text-xs text-muted">Per-partition detection results -- explains which partitions contributed to the classification above, and why any that didn't could not be read. When a partition is an LVM container, any logical volumes Kairon discovered and processed inside it are listed beneath it.</p>
+                <div className="mt-3 space-y-2">
+                  {preflight.classification.volume_diagnostics.map((volume) => {
+                    const isLogicalVolume = volume.kind === "logical_volume";
+                    const containerNumber = volume.container_volume_id !== null ? partitionDisplayNumbers.get(volume.container_volume_id) : undefined;
+                    const label = isLogicalVolume ? `Logical Volume${volume.name ? ` — ${volume.name}` : ""}` : `Partition ${partitionDisplayNumbers.get(volume.volume_id) ?? "?"}`;
+                    return (
+                      <div
+                        key={volume.volume_id}
+                        className={`rounded-xl border px-3 py-2 text-sm ${volume.ok ? "border-mint/30 bg-mint/10" : "border-amber/30 bg-amber/10"} ${isLogicalVolume ? "ml-4 border-l-2 border-l-line" : ""}`}
+                        data-testid="volume-diagnostic-row"
+                      >
+                        <p className={`font-semibold ${volume.ok ? "text-mint" : "text-amber"}`}>
+                          {volume.ok ? "✓" : "⚠"} {label}
+                          {isLogicalVolume && containerNumber !== undefined ? ` (inside Partition ${containerNumber})` : ""}
+                          {volume.size_bytes !== null ? ` · ${bytes(volume.size_bytes)}` : ""}
+                          {volume.filesystem ? ` · ${volume.filesystem}` : ""}
+                        </p>
+                        <p className="mt-1 text-xs text-muted">{volume.explanation}</p>
+                        {volume.detected_signature ? (
+                          <p className="mt-1 text-xs text-muted">Container format: <span className="text-ink">{volume.detected_signature}</span></p>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="mt-3 rounded-2xl border border-line bg-abyss/60 p-4">
+              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Processing Pipeline Preview</p>
+              <p className="mt-2 text-sm text-ink">{preflight.pipeline_preview.join(" → ")}</p>
+            </div>
+
+            <div className="mt-3 rounded-2xl border border-line bg-abyss/60 p-4">
+              <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Preflight Resource Check</p>
+              <div className="mt-3 grid gap-2 text-sm text-muted sm:grid-cols-2">
+                <p>File size: <span className="text-ink">{bytes(preflight.resource_check.file_size_bytes)}</span></p>
+                {preflight.resource_check.estimated_extracted_bytes !== null ? <p>Estimated disk usage: <span className="text-ink">{bytes(preflight.resource_check.estimated_final_size_bytes)}</span></p> : null}
+                {preflight.resource_check.estimated_temp_storage_bytes !== null ? <p>Estimated temporary storage: <span className="text-ink">{bytes(preflight.resource_check.estimated_temp_storage_bytes)}</span></p> : null}
+                <p>Available storage: <span className="text-ink">{bytes(preflight.resource_check.available_disk_space_bytes)}</span></p>
+                <p>Estimated duration: <span className="text-ink">{durationBucketLabel(preflight.resource_check.estimated_duration_bucket) ?? "unknown"}</span></p>
+                {preflight.resource_check.estimated_artifact_count !== null ? <p>Estimated artifact count: <span className="text-ink">{preflight.resource_check.estimated_artifact_count}</span></p> : null}
+                <p>Upload limit: <span className="text-ink">{bytes(preflight.resource_check.configured_upload_limit_bytes)}</span></p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {preflight.status_checks.map((check) => (
+                <p key={check.label} className={`text-sm ${check.ok ? "text-muted" : "text-danger"}`}>
+                  {check.ok ? "✔" : "⚠"} {check.label}: {check.detail}
+                </p>
+              ))}
+            </div>
+
+            </details>
+
             <details className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4" open={advancedOpen} onToggle={(event) => setAdvancedOpen((event.target as HTMLDetailsElement).open)}>
-              <summary className="cursor-pointer text-xs uppercase tracking-[0.16em] text-muted">Advanced — evidence options</summary>
+              <summary className="cursor-pointer text-xs uppercase tracking-[0.16em] text-muted">Options — host, processing profile, CSV tables, labels, notes</summary>
               <div className="mt-3 grid gap-3">
                 {!hostRequirementVisible ? hostAssignmentPanel : null}
                 {!hasMemoryEvidence ? (
