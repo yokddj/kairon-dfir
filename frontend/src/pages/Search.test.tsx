@@ -1327,6 +1327,13 @@ describe("Search page", () => {
     expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ artifact_type: [], event_type: expect.arrayContaining(["dns_query", "sysmon_dns_query"]) }));
   });
 
+  it("email shows the mail parsers' own records, with traces in other artifacts on request", async () => {
+    renderPage(["/search?artifact_type=email"]);
+    expect(await screen.findByTestId("typed-results-table")).toBeInTheDocument();
+    expect(searchCaseMock).toHaveBeenLastCalledWith("case-1", expect.objectContaining({ artifact_type: ["email"] }));
+    expect(screen.getByRole("button", { name: /Show mail traces in other artifacts/i })).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("sorts every match by a column on the server", async () => {
     renderPage();
     const table = await screen.findByTestId("results-table");

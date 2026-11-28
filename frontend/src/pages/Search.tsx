@@ -79,7 +79,7 @@ const SEARCH_UI_MAX_PAGE_SIZE = 500;
 // DNS lives in several sources with no shared artifact type (the DNS parser and Sysmon 22).
 const DNS_EVENT_TYPES = ["dns_query", "dns_query_failed", "dns_cache_entry", "dns_config", "sysmon_dns_query"];
 // These keep the views Artifact Views built for them: own endpoints or filters Search does not have.
-const EMBEDDED_ARTIFACT_VIEWS = new Set(["startup_persistence", "motw", "email", "email_store", "webmail_activity", "mft"]);
+const EMBEDDED_ARTIFACT_VIEWS = new Set(["startup_persistence", "motw", "mft"]);
 // A typed table's "filter by this value": the filter-builder field for each, when it has one.
 const EVENT_TABLE_FILTER_FIELDS: Record<string, string> = { host: "host.name", user: "user.name", file_path: "file.path", domain: "url.domain", process_name: "process.name" };
 // The typed tables' header aliases, as the stored field Search sorts by.
@@ -1390,6 +1390,7 @@ export default function Search() {
       return Array.from(new Set([...current, ...ids]));
     });
   const [presetsOpen, setPresetsOpen] = useState(false);
+  const [mailTracesOpen, setMailTracesOpen] = useState(false);
   const [draftCondition, setDraftCondition] = useState<BuilderCondition>({ field: "artifact.type", operator: "is", value: "", negate: false });
   const [filterBuilderError, setFilterBuilderError] = useState("");
   const debouncedQuery = useDebouncedValue(queryInput, 300);
@@ -2932,6 +2933,15 @@ export default function Search() {
                     onFilterField={(field, value) => handleEventTableFilter(field, value, false)}
                     onExcludeField={(field, value) => handleEventTableFilter(field, value, true)}
                   />
+                  </div>
+                ) : null}
+                {state.tab === "results" && typedView && artifactSelection.artifact_type.length === 1 && canonicalArtifactView(artifactSelection.artifact_type[0]) === "email" ? (
+                  // The mail parsers' own records are above; this looks for mail in the other artifacts.
+                  <div className="rounded-[24px] border border-line bg-panel/70 p-4" data-testid="email-traces">
+                    <button type="button" aria-expanded={mailTracesOpen} onClick={() => setMailTracesOpen((current) => !current)} className="text-sm text-accent">
+                      {mailTracesOpen ? "Hide" : "Show"} mail traces in other artifacts (MFT, browser, downloads, recent files)
+                    </button>
+                    {mailTracesOpen ? <div className="mt-3"><ArtifactExplorer embedded={{ artifactType: "email", query: state.q, searchMode: state.search_mode }} /></div> : null}
                   </div>
                 ) : null}
                 {state.tab === "results" && !typedView ? (
