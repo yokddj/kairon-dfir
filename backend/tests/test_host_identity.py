@@ -611,3 +611,67 @@ def test_merge_moves_evidence_and_history_off_the_host_it_drops(monkeypatch) -> 
     assert db.get(Evidence, EVIDENCE_ID).host_id == invented["id"]
     history = db.query(AssignmentHistory).one()
     assert (history.previous_host_id, history.new_host_id) == (invented["id"], invented["id"])
+
+
+def _assigned_evidence(db, evidence_id: str, host_id: str, metadata: dict) -> None:  # noqa: ANN001
+    db.add(Evidence(id=evidence_id, case_id=CASE_ID, original_filename=f"{evidence_id[:4]}.zip", stored_path=f"/tmp/{evidence_id}", evidence_type=EvidenceType.disk_image, size_bytes=1, host_id=host_id, metadata_json=metadata))
+    db.commit()
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"uac_collection": {"hostname": "WORKSTATION-7.local"}},  # macOS / Linux UAC header
+        {"linux_inventory": {"hostname": "workstation-7"}},  # /etc/hostname
+        {"detected_hosts": ["WORKSTATION-7"], "detected_host_counts": {"WORKSTATION-7": 4120}},  # Windows event logs
+    ],
+)
+def test_candidates_flag_an_evidence_that_names_itself_differently(monkeypatch, metadata) -> None:  # noqa: ANN001
+    db = _session()
+    monkeypatch.setattr(host_identity, "_observed_host_counts", lambda _db, _case_id: {})
+    typed, _ = host_identity.create_manual_case_host(db, CASE_ID, "laptop-of-someone")
+    _assigned_evidence(db, EVIDENCE_ID, typed["id"], metadata)
+
+    [candidate] = host_identity.build_case_host_candidates(db, CASE_ID)
+
+    assert candidate["candidate_type"] == "evidence_hostname_mismatch"
+    assert candidate["reported_name"].startswith("workstation-7")
+    assert candidate["hosts"][0]["id"] == typed["id"]
+
+
+def test_candidates_pair_the_host_an_evidence_names_and_stop_once_dismissed(monkeypatch) -> None:
+    db = _session()
+    monkeypatch.setattr(host_identity, "_observed_host_counts", lambda _db, _case_id: {})
+    typed, _ = host_identity.create_manual_case_host(db, CASE_ID, "laptop-of-someone")
+    real, _ = host_identity.create_manual_case_host(db, CASE_ID, "WORKSTATION-7")
+    _assigned_evidence(db, EVIDENCE_ID, typed["id"], {"uac_collection": {"hostname": "WORKSTATION-7"}})
+
+    [candidate] = host_identity.build_case_host_candidates(db, CASE_ID)
+    assert candidate["candidate_type"] == "evidence_names_other_host"
+    assert {host["id"] for host in candidate["hosts"]} == {typed["id"], real["id"]}
+
+    host_identity.dismiss_host_candidate(db, CASE_ID, candidate["key"], reason="different machines")
+    assert host_identity.build_case_host_candidates(db, CASE_ID) == []
+
+
+def test_candidates_stay_quiet_when_the_evidence_name_is_already_a_host_name(monkeypatch) -> None:
+    db = _session()
+    monkeypatch.setattr(host_identity, "_observed_host_counts", lambda _db, _case_id: {})
+    typed, _ = host_identity.create_manual_case_host(db, CASE_ID, "laptop-of-someone")
+    host_identity.merge_hosts(db, CASE_ID, typed["id"], ["workstation-7.local"])
+    _assigned_evidence(db, EVIDENCE_ID, typed["id"], {"uac_collection": {"hostname": "WORKSTATION-7.local"}})
+
+    assert host_identity.build_case_host_candidates(db, CASE_ID) == []
+    assert "workstation-7.local" in next(host for host in host_identity.get_case_hosts(db, CASE_ID) if host["id"] == typed["id"])["aliases"]
+
+
+def test_candidates_match_a_bare_name_with_its_fqdn(monkeypatch) -> None:
+    db = _session()
+    monkeypatch.setattr(host_identity, "_observed_host_counts", lambda _db, _case_id: {})
+    host_identity.create_manual_case_host(db, CASE_ID, "PC01")
+    host_identity.create_manual_case_host(db, CASE_ID, "pc01.corp.example")
+
+    [candidate] = host_identity.build_case_host_candidates(db, CASE_ID)
+
+    assert candidate["candidate_type"] == "short_hostname_match"
+    assert candidate["shared_short_names"] == ["pc01"]

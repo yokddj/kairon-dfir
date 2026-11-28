@@ -1289,6 +1289,17 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
   // panel out from under the very selection the analyst is making.
   const hostRequirementBlocking = hostAssignmentBlockingReason !== null;
 
+  // What the evidence will be assigned to, in one line, for when the host panel sits under Options.
+  const hostSummaryName = hostChoice === "auto"
+    ? autoAssignPerItem
+      ? `each evidence to its own host (${batchHostnames.join(", ")})`
+      : detectedHostMatches.length === 1 ? detectedHostMatches[0].display_name : `${detectedHostname} (new host)`
+    : hostChoice === CREATE_HOST_CHOICE
+      ? newHostName.trim() ? `${newHostName.trim()} (new host)` : "a new host (name it under Options)"
+      : hostChoice === UNASSIGNED_HOST_CHOICE
+        ? "none"
+        : caseHosts.find((host) => host.id === hostChoice)?.display_name ?? "an existing host";
+
   const hostAssignmentPanel = (
     <div className="rounded-2xl border border-line bg-abyss/60 p-3" data-testid="host-assignment-panel">
       <p className="text-xs uppercase tracking-[0.16em] text-muted">Assign to host</p>
@@ -1317,7 +1328,17 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
           ) : null}
         </label>
         <label className={`rounded-2xl border p-3 text-sm ${hostChoice === CREATE_HOST_CHOICE ? "border-accent bg-accent/10 text-ink" : "border-line bg-abyss/70 text-muted"}`}>
-          <input type="radio" name="final-host-choice" className="mr-2" checked={hostChoice === CREATE_HOST_CHOICE} onChange={() => setHostChoice(CREATE_HOST_CHOICE)} />
+          <input
+            type="radio"
+            name="final-host-choice"
+            className="mr-2"
+            checked={hostChoice === CREATE_HOST_CHOICE}
+            onChange={() => {
+              setHostChoice(CREATE_HOST_CHOICE);
+              // Start from the name the evidence gives itself instead of an empty box.
+              if (!newHostName.trim() && detectedHostname) setNewHostName(detectedHostname);
+            }}
+          />
           New host
           {hostChoice === CREATE_HOST_CHOICE ? (
             <input
@@ -1327,6 +1348,9 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
               placeholder={detectedHostname || "DESKTOP-7FQ2A1"}
               className="mt-3 w-full rounded-2xl border border-line bg-abyss/80 px-4 py-3 text-sm text-ink"
             />
+          ) : null}
+          {hostChoice === CREATE_HOST_CHOICE && detectedHostname && newHostName.trim() && normalizeHostLabel(newHostName) !== normalizeHostLabel(detectedHostname) ? (
+            <p className="mt-2 text-xs text-amber" data-testid="host-name-differs">The evidence names itself {detectedHostname}. Kairon will keep both names and ask you to confirm they are the same machine.</p>
           ) : null}
         </label>
         {processingMode === "skip" && !hasMemoryEvidence ? (
@@ -1903,7 +1927,19 @@ export default function EvidenceIngestionWizard({ open, caseId, resumeSessionId,
               </div>
             ) : null}
 
-            {hostRequirementVisible ? <div className="mt-4">{hostAssignmentPanel}</div> : null}
+            {hostRequirementVisible ? (
+              <div className="mt-4">{hostAssignmentPanel}</div>
+            ) : (
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-abyss/60 px-4 py-3 text-sm" data-testid="host-summary">
+                <p className="min-w-0 text-muted">
+                  Host: <span className="font-semibold text-ink">{hostSummaryName}</span>
+                  {detectedHostname ? <span> · detected in the evidence as <span className="font-mono text-ink">{detectedHostname}</span></span> : null}
+                </p>
+                <button type="button" onClick={() => setAdvancedOpen(true)} className="rounded-xl border border-line px-3 py-1.5 text-xs text-muted hover:text-ink">
+                  Change
+                </button>
+              </div>
+            )}
 
             {preflight.diagnostics.length ? (
               <div className="mt-4 space-y-3">

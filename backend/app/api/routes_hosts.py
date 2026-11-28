@@ -8,7 +8,7 @@ from app.core.database import get_db, utc_now
 from app.models.case import Case
 from app.models.evidence import Evidence
 from app.services.host_coverage import build_case_host_coverage
-from app.services.host_identity import build_case_host_candidates, create_manual_case_host, delete_case_host, get_case_host_deletion_preview, get_case_hosts, get_host_identity_audit, merge_hosts, rename_canonical_host, split_alias
+from app.services.host_identity import build_case_host_candidates, create_manual_case_host, delete_case_host, dismiss_host_candidate, get_case_host_deletion_preview, get_case_hosts, get_host_identity_audit, merge_hosts, rename_canonical_host, split_alias
 
 
 router = APIRouter(prefix="/api/cases/{case_id}/hosts", tags=["hosts"])
@@ -41,6 +41,12 @@ class CreateHostRequest(BaseModel):
 
 
 class SplitAliasRequest(BaseModel):
+    reason: str | None = None
+    analyst: str | None = None
+
+
+class DismissCandidateRequest(BaseModel):
+    key: str
     reason: str | None = None
     analyst: str | None = None
 
@@ -91,6 +97,17 @@ def merge_case_hosts(case_id: str, payload: MergeHostsRequest, db: Session = Dep
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"case_id": case_id, "host": host}
+
+
+@router.post("/candidates/dismiss")
+def dismiss_case_host_candidate(case_id: str, payload: DismissCandidateRequest, db: Session = Depends(get_db)) -> dict:
+    """The analyst judged these hosts as different machines: stop suggesting it."""
+    _ensure_case(db, case_id)
+    try:
+        dismiss_host_candidate(db, case_id, payload.key, reason=payload.reason, analyst=payload.analyst)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"case_id": case_id, "dismissed": payload.key}
 
 
 @router.post("/{host_id}/aliases", status_code=status.HTTP_200_OK)

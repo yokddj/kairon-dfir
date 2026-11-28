@@ -6,6 +6,7 @@ import { useActiveCase } from "../context/ActiveCaseContext";
 import { compareValues, nextSortDirection, type SortDirection } from "../lib/sorting";
 import { StageProgress, type Stage } from "../components/common/StageProgress";
 import CaseSummaryCard from "../components/ai/CaseSummaryCard";
+import HostIdentityNotice from "../components/HostIdentityNotice";
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -233,6 +234,7 @@ export default function CaseOverviewPage() {
           recommended action, and why. Everything else on this page is
           secondary to this section. */}
       {/* The case at a glance first; problem counters only when there is a problem. */}
+      <HostIdentityNotice caseId={caseId} mode="banner" />
       <section className="grid gap-4 md:grid-cols-3 xl:grid-cols-6" data-testid="case-overview-stats">
         <Stat label="Evidence" value={context.evidences.length} />
         <Stat label="Events indexed" value={context.summary.events_indexed.toLocaleString()} />
