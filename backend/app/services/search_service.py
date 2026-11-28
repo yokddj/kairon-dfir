@@ -311,6 +311,34 @@ EVENT_SORTS = {
     "risk_desc": [{"risk_score": {"order": "desc", "missing": "_last"}}, {"@timestamp": {"order": "desc", "missing": "_last"}}, {"event_id": {"order": "desc", "missing": "_last"}}],
     "risk_asc": [{"risk_score": {"order": "asc", "missing": "_last"}}, {"@timestamp": {"order": "desc", "missing": "_last"}}, {"event_id": {"order": "asc", "missing": "_last"}}],
 }
+# Columns a result table can sort by, besides time and risk. Each is stored as an exact value
+# (keyword, number, date or IP), so OpenSearch sorts every match, not just the page on screen.
+# Free text (event.message, process.command_line, raw_summary) is not sortable without a reindex.
+SORTABLE_EVENT_FIELDS = frozenset({
+    "@timestamp", "risk_score", "event.severity", "event.category", "event.type", "event.action", "event.provider",
+    "host.name", "user.name", "artifact.type", "artifact.name", "artifact.parser", "windows.event_id", "windows.channel",
+    "file.name", "file.path", "file.size", "file.created", "file.modified", "file.accessed", "file.changed",
+    "mft.entry_number", "mft.si_created", "mft.si_modified", "mft.si_accessed", "mft.si_changed",
+    "mft.fn_created", "mft.fn_modified", "mft.fn_accessed", "mft.fn_changed",
+    "process.name", "process.pid", "process.executable", "url.full", "url.domain", "browser.name",
+    "network.source_ip", "network.source_port", "network.destination_ip", "network.destination_port",
+    "destination.ip", "destination.port", "http.request.method", "http.response.status_code",
+    "linux.sender", "linux.recipient", "linux.queue_id", "linux.smtp_status",
+    "registry.key", "registry.path", "source_file", "evidence_id",
+})
+
+
+def parse_field_sort(sort: str | None) -> tuple[str, str] | None:
+    """A column sort is written "<field>:<asc|desc>"; anything else is one of EVENT_SORTS."""
+    text = str(sort or "")
+    field, separator, order = text.rpartition(":")
+    if not separator or order not in {"asc", "desc"}:
+        return None
+    if field not in SORTABLE_EVENT_FIELDS:
+        raise HTTPException(status_code=400, detail=f"Results cannot be sorted by {field or 'that column'}.")
+    return field, order
+
+
 OPENSEARCH_RESULT_WINDOW_LIMIT = 10000
 
 
@@ -1284,6 +1312,11 @@ def _build_event_exclusions(case_id: str, params: dict[str, Any], db: Session | 
 
 
 def _event_sort(sort: str, has_query: bool) -> list[dict[str, Any]]:
+    field_sort = parse_field_sort(sort)
+    if field_sort:
+        field, order = field_sort
+        # unmapped_type: a case whose indices never saw the field sorts as all-missing instead of failing.
+        return [{field: {"order": order, "missing": "_last", "unmapped_type": "keyword"}}, {"@timestamp": {"order": "desc", "missing": "_last"}}, {"event_id": {"order": "desc", "missing": "_last"}}]
     if sort == "relevance" and has_query:
         return [{"_score": {"order": "desc"}}, {"@timestamp": {"order": "desc", "missing": "_last"}}, {"event_id": {"order": "desc", "missing": "_last"}}]
     return EVENT_SORTS.get(sort, EVENT_SORTS["timestamp_desc"])
@@ -1597,7 +1630,39 @@ def _format_finding_result(finding: Finding, *, relevance: int = 0, case_id: str
     }
 
 
+def _raw_value(item: dict[str, Any], field: str) -> Any:
+    value: Any = item.get("raw") if isinstance(item.get("raw"), dict) else {}
+    for part in field.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
+
+
+def _sort_by_field(items: list[dict[str, Any]], field: str, order: str) -> list[dict[str, Any]]:
+    """Events, findings and memory rows merged and sorted by one column, rows without it last."""
+    present = [item for item in items if _raw_value(item, field) not in (None, "", [])]
+    missing = [item for item in items if _raw_value(item, field) in (None, "", [])]
+
+    def key(item: dict[str, Any]) -> tuple[int, Any]:
+        value = _raw_value(item, field)
+        if isinstance(value, list):
+            value = value[0]
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return (0, value)
+        return (1, str(value).lower())
+
+    numeric = [item for item in present if key(item)[0] == 0]
+    textual = [item for item in present if key(item)[0] == 1]
+    reverse = order == "desc"
+    ordered = sorted(numeric, key=key, reverse=reverse) + sorted(textual, key=key, reverse=reverse)
+    return ordered + sorted(missing, key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+
+
 def _sort_mixed_items(items: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    field_sort = parse_field_sort(sort)
+    if field_sort:
+        return _sort_by_field(items, *field_sort)
     severity_rank = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1, None: 0}
     if sort == "risk_asc":
         return sorted(items, key=lambda item: (int(item.get("risk_score") or 0), str(item.get("timestamp") or "")))
@@ -1781,6 +1846,7 @@ def search_findings_v2(db: Session, case_id: str, params: dict[str, Any], *, lim
 
 def search_case_v2(db: Session, case_id: str, params: dict[str, Any]) -> dict[str, Any]:
     scope = str(params.get("scope") or "all")
+    parse_field_sort(params.get("sort"))  # an unknown column is a 400 on every scope, not a silent time sort
     page_size = max(1, min(int(params.get("page_size") or 100), 500))
     offset = _decode_cursor(params.get("cursor")) if params.get("cursor") else max(0, (int(params.get("page") or 1) - 1) * page_size)
     warnings: list[str] = []
