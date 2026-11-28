@@ -750,8 +750,41 @@ def _dismissed_candidate_keys(db: Session, case_id: str) -> set[str]:
     return {str((row[0] or {}).get("key") or "") for row in rows} - {""}
 
 
-def _evidence_reported_hostname(metadata: dict[str, Any]) -> tuple[str | None, list[str]]:
-    """The name the evidence gives itself (collection header, inventory, event logs) and every name it reports."""
+# A name the records carry counts as the evidence's own only when it clearly dominates them:
+# a memory image or a domain controller's logs mention other machines too.
+_OBSERVED_NAME_MIN_RECORDS = 50
+_OBSERVED_NAME_MIN_SHARE = 0.6
+_OBSERVED_HOSTS_CACHE_TTL_SECONDS = 60.0
+_observed_hosts_cache: dict[str, tuple[float, dict[str, dict[str, int]]]] = {}
+
+
+def _observed_hosts_by_evidence(case_id: str) -> dict[str, dict[str, int]]:
+    from app.services.host_attribution import aggregate_observed_hosts_by_evidence
+
+    cached = _observed_hosts_cache.get(case_id)
+    if cached and cached[0] > time.monotonic():
+        return cached[1]
+    result = aggregate_observed_hosts_by_evidence(case_id)
+    _observed_hosts_cache[case_id] = (time.monotonic() + _OBSERVED_HOSTS_CACHE_TTL_SECONDS, result)
+    return result
+
+
+def _dominant_observed_name(counts: dict[str, int]) -> str | None:
+    valid = {name: count for name, count in counts.items() if not is_invalid_host_value(name)}
+    if not valid:
+        return None
+    name, count = max(valid.items(), key=lambda item: (item[1], item[0]))
+    if count < _OBSERVED_NAME_MIN_RECORDS or count < _OBSERVED_NAME_MIN_SHARE * sum(counts.values()):
+        return None
+    return name
+
+
+def _evidence_reported_hostname(metadata: dict[str, Any], observed: dict[str, int] | None = None) -> tuple[str | None, list[str]]:
+    """The name the evidence gives itself and every name it reports.
+
+    First what the collection says about itself (UAC header, Linux inventory, collection name,
+    event-log computer names), then the name that dominates its indexed records.
+    """
     from app.services.host_attribution import choose_primary_host
 
     reported = choose_primary_host(
@@ -760,6 +793,7 @@ def _evidence_reported_hostname(metadata: dict[str, Any]) -> tuple[str | None, l
     ).get("host")
     for block in ("uac_collection", "linux_inventory"):
         reported = reported or str((metadata.get(block) or {}).get("hostname") or "").strip() or None
+    reported = reported or _dominant_observed_name(observed or {})
     names = [str(item) for item in (metadata.get("detected_hosts") or []) if item]
     if reported:
         names.append(str(reported))
@@ -789,11 +823,12 @@ def build_case_host_candidates(db: Session, case_id: str) -> list[dict[str, Any]
         .order_by(Evidence.created_at.asc())
         .all()
     )
+    observed_by_evidence = _observed_hosts_by_evidence(case_id) if evidences else {}
     for evidence in evidences:
         assigned = by_id.get(str(evidence.host_id))
         if not assigned:
             continue
-        reported, reported_names = _evidence_reported_hostname(dict(evidence.metadata_json or {}))
+        reported, reported_names = _evidence_reported_hostname(dict(evidence.metadata_json or {}), observed_by_evidence.get(str(evidence.id)))
         if not reported:
             continue
         assigned_forms = _host_short_forms(names_of[assigned["id"]])

@@ -34,8 +34,10 @@ def _clear_host_attribution_cache():
     # production), so without this it would leak one test's fixture
     # data into the next test using the same CASE_ID.
     host_identity._host_attribution_cache.clear()
+    host_identity._observed_hosts_cache.clear()
     yield
     host_identity._host_attribution_cache.clear()
+    host_identity._observed_hosts_cache.clear()
 
 
 def _session(database_url: str = "sqlite:///:memory:"):
@@ -675,3 +677,23 @@ def test_candidates_match_a_bare_name_with_its_fqdn(monkeypatch) -> None:
 
     assert candidate["candidate_type"] == "short_hostname_match"
     assert candidate["shared_short_names"] == ["pc01"]
+
+
+@pytest.mark.parametrize(
+    ("observed", "expected"),
+    [
+        ({"desktop-abc123": 9000, "typed-name": 400}, "desktop-abc123"),  # a collection or memory image whose records name another machine
+        ({"pc-a": 500, "pc-b": 450, "pc-c": 300}, None),  # no name dominates: a log source that sees many machines
+        ({"desktop-abc123": 20}, None),  # too few records to say
+    ],
+)
+def test_candidates_use_the_name_that_dominates_the_evidence_records(monkeypatch, observed, expected) -> None:  # noqa: ANN001
+    db = _session()
+    monkeypatch.setattr(host_identity, "_observed_host_counts", lambda _db, _case_id: {})
+    typed, _ = host_identity.create_manual_case_host(db, CASE_ID, "typed-name")
+    _assigned_evidence(db, EVIDENCE_ID, typed["id"], {})
+    monkeypatch.setattr(host_identity, "_observed_hosts_by_evidence", lambda _case_id: {EVIDENCE_ID: observed})
+
+    candidates = host_identity.build_case_host_candidates(db, CASE_ID)
+
+    assert [item.get("reported_name") for item in candidates] == ([expected] if expected else [])
