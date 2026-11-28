@@ -232,6 +232,17 @@ export default function CaseOverviewPage() {
       {/* PRIMARY: Investigation Progress -- current stage, the one
           recommended action, and why. Everything else on this page is
           secondary to this section. */}
+      {/* The case at a glance first; problem counters only when there is a problem. */}
+      <section className="grid gap-4 md:grid-cols-3 xl:grid-cols-6" data-testid="case-overview-stats">
+        <Stat label="Evidence" value={context.evidences.length} />
+        <Stat label="Events indexed" value={context.summary.events_indexed.toLocaleString()} />
+        <Stat label="Findings" value={context.summary.findings_total} />
+        <Stat label="High findings" value={context.summary.findings_high} />
+        {candidateTimelineCount || officialTimelineCount ? <Stat label="Timeline items" value={`${officialTimelineCount} official · ${candidateTimelineCount} to review`} /> : null}
+        {context.summary.parser_errors ? <Stat label="Parser errors" value={context.summary.parser_errors} /> : null}
+        {context.summary.warnings.length ? <Stat label="Warnings" value={context.summary.warnings.length} /> : null}
+      </section>
+
       <section className="rounded-[28px] border border-accent/25 bg-panel/70 p-6 shadow-panel" data-testid="investigation-progress">
         <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Investigation Progress</p>
         <div className="mt-3">
@@ -292,56 +303,31 @@ export default function CaseOverviewPage() {
           </div>
         ) : null}
 
-        {otherActions.length ? (
-          <div className="mt-4">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted">Also unblocked</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {otherActions.map((action) => (
-                <ActionLink key={`other-${action.id}`} action={action} compact />
-              ))}
-            </div>
-          </div>
+        {otherActions.length || nextActions.unavailable.length ? (
+          <details className="mt-4 rounded-2xl border border-line bg-abyss/50 p-3 text-sm" data-testid="investigation-more-actions">
+            <summary className="cursor-pointer text-muted">More actions{timelineNeedsReviewCount ? ` · ${timelineNeedsReviewCount} timeline items need review` : ""}</summary>
+            {otherActions.length ? (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {otherActions.map((action) => (
+                  <ActionLink key={`other-${action.id}`} action={action} compact />
+                ))}
+              </div>
+            ) : null}
+            {nextActions.unavailable.length ? (
+              <div className="mt-3 grid gap-2">
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Not yet available</p>
+                {nextActions.unavailable.map((action) => (
+                  <ActionLink key={`unavailable-${action.id}`} action={action} />
+                ))}
+              </div>
+            ) : null}
+            <p className="mt-3 text-xs text-muted">
+              Investigation-ready evidence: {readyEvidence}/{context.evidences.length}
+              {investigationState?.active_job_count ? ` · Active jobs: ${investigationState.active_job_count}` : ""}
+              {hostNames.length ? ` · Hosts: ${hostNames.join(", ")}` : ""}
+            </p>
+          </details>
         ) : null}
-
-        {nextActions.unavailable.length ? (
-          <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-3">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted">Unavailable until ready</p>
-            <div className="mt-3 grid gap-2">
-              {nextActions.unavailable.map((action) => (
-                <ActionLink key={`unavailable-${action.id}`} action={action} />
-              ))}
-            </div>
-          </div>
-        ) : null}
-
-        <div className="mt-4 flex flex-wrap gap-2 text-xs text-muted">
-          <span className="rounded-full border border-line bg-abyss/70 px-3 py-1">Investigation-ready evidence: {readyEvidence}/{context.evidences.length}</span>
-          {investigationState ? <span className="rounded-full border border-line bg-abyss/70 px-3 py-1">Active jobs: {investigationState.active_job_count}</span> : null}
-          {hostNames.length ? <span className="rounded-full border border-line bg-abyss/70 px-3 py-1">Hosts: {hostNames.join(", ")}</span> : null}
-        </div>
-        <details className="mt-4 rounded-2xl border border-line bg-abyss/50 p-3 text-sm text-muted">
-          <summary className="cursor-pointer text-ink">Known limitations for this case</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">
-            <li>Memory-only steps require memory evidence and are tracked separately.</li>
-            <li>SRUM requires a Windows parser worker.</li>
-            <li>Advanced EZ rebuilds are optional comparison views, not the default workflow.</li>
-          </ul>
-        </details>
-        <div className="mt-4 rounded-2xl border border-line bg-abyss/60 px-4 py-3 text-sm text-muted">
-          <p className="font-medium text-ink">Incident Timeline status</p>
-          <p className="mt-1 text-xs">Official: {officialTimelineCount} · Candidates: {candidateTimelineCount} · Needs review: {timelineNeedsReviewCount}</p>
-        </div>
-      </section>
-
-      {/* SECONDARY: at-a-glance counters. Same data as before, demoted
-          below the recommendation instead of leading the page. */}
-      <section className="grid gap-4 md:grid-cols-3 xl:grid-cols-6">
-        <Stat label="Evidence" value={context.evidences.length} />
-        <Stat label="Events indexed" value={context.summary.events_indexed.toLocaleString()} />
-        <Stat label="Findings" value={context.summary.findings_total} />
-        <Stat label="High findings" value={context.summary.findings_high} />
-        <Stat label="Parser errors" value={context.summary.parser_errors} />
-        <Stat label="Warnings" value={context.summary.warnings.length} />
       </section>
 
       <CaseSummaryCard caseId={caseId} />

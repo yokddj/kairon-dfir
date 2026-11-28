@@ -396,6 +396,7 @@ def _build_case_context(db: Session, case_id: str) -> dict:
         demo_metadata_enabled=settings.demo_cases_enabled,
         first_evidence_id=first_evidence_id,
         defender_docs_count=artifact_record_counts_by_type.get("defender", 0),
+        platforms={str(evidence.effective_platform or "").strip().lower() for evidence in evidences if evidence.effective_platform},
     )
     return {
         "case": serialized_case,

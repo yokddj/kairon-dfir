@@ -1054,31 +1054,18 @@ export default function ArtifactExplorer() {
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
         <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Case Workspace</p>
         <h2 className="mt-2 text-2xl font-semibold">Artifact Views</h2>
-        <p className="mt-2 text-sm text-muted">Open focused views for parsed artifact families. Use Search for global investigation across all data.</p>
-        <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4 text-sm text-muted">
-          <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">When to use this view</p>
-          <p className="mt-2">Use Artifact Views when you want a focused investigation inside one artifact family such as EVTX, Prefetch, LNK, Registry or MFT/Filesystem, with columns adapted to that source.</p>
+        <p className="mt-2 text-sm text-muted">
+          One artifact family at a time, with columns made for it.
           {caseId ? (
-            <p className="mt-2">
-              For cross-artifact queries, use{" "}
+            <>
+              {" "}For queries across families, use{" "}
               <Link to={`/cases/${caseId}/search`} className="text-accent underline underline-offset-4">
                 Search
               </Link>
               .
-            </p>
+            </>
           ) : null}
-          <p className="mt-2">
-            Looking to upload evidence?{" "}
-            {caseId ? (
-              <Link to={`/cases/${caseId}/evidence`} className="text-accent underline underline-offset-4">
-                Go to Evidence &amp; Ingest
-              </Link>
-            ) : (
-              <span className="text-accent">Go to Evidence &amp; Ingest</span>
-            )}
-            .
-          </p>
-        </div>
+        </p>
         {platformShortcutPanels.map((panel) => (
           <div key={panel.platform} className="mt-4 rounded-2xl border border-mint/25 bg-mint/10 p-4" data-testid={`${panel.platform}-artifacts-view`}>
             <div className="flex flex-wrap items-center justify-between gap-3">

@@ -387,7 +387,7 @@ describe("ArtifactExplorer", () => {
   it("shows Artifact Views as the main page title", async () => {
     renderPage();
     expect(await screen.findByRole("heading", { name: "Artifact Views" })).toBeInTheDocument();
-    expect(screen.getByText(/Open focused views for parsed artifact families/i)).toBeInTheDocument();
+    expect(screen.getByText(/One artifact family at a time/i)).toBeInTheDocument();
     // Kairon no longer links out to the OpenSearch Dashboards console.
     expect(screen.queryByRole("link", { name: /OpenSearch/i })).not.toBeInTheDocument();
   });
