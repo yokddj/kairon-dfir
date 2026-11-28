@@ -638,7 +638,7 @@ function EmailArtifactsView({
 
 // Pivot dimensions with no structured filter on the backend. Clicking one adds a search-syntax
 // term (verdict:"block", jail:"sshd") to the query box, where it stays visible and editable.
-const SYNTAX_PIVOT_FIELDS = new Set(["process", "xff", "verdict", "jail", "proto", "webserver", "exe", "audit", "verb", "resource", "namespace", "decision", "container", "image", "pod", "stream", "sender", "recipient", "queue", "mailstatus", "mailservice", "relay", "dbengine", "database", "dbcommand", "vpn", "vpnip", "vpnconn"]);
+export const SYNTAX_PIVOT_FIELDS = new Set(["process", "xff", "verdict", "jail", "proto", "webserver", "exe", "audit", "verb", "resource", "namespace", "decision", "container", "image", "pod", "stream", "sender", "recipient", "queue", "mailstatus", "mailservice", "relay", "dbengine", "database", "dbcommand", "vpn", "vpnip", "vpnconn"]);
 
 export function addSyntaxTerm(query: string, field: string, value: string, exclude: boolean): string {
   const term = `${field}:"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -647,7 +647,12 @@ export function addSyntaxTerm(query: string, field: string, value: string, exclu
   return current && current !== "*" ? `${current} AND ${clause}` : clause;
 }
 
-export default function ArtifactExplorer() {
+/**
+ * Artifact Views. Search embeds it (embedded) for the types whose view has its own endpoint or
+ * filters: Search then owns the artifact type, the query and the time range, and this shows only
+ * the type's own filters and results.
+ */
+export default function ArtifactExplorer({ embedded }: { embedded?: { artifactType: string; query: string; searchMode: TextMatchMode } } = {}) {
   const { caseId: routeCaseId } = useParams();
   const [searchParams] = useSearchParams();
   const { activeCaseId, selectedEvidenceId, selectedHost, setActiveCaseId, caseContext } = useActiveCase();
@@ -664,11 +669,14 @@ export default function ArtifactExplorer() {
   // static artifactRegistry groups under one id via aliases. Sending the
   // canonicalized id as the search filter previously matched zero documents
   // whenever the canonical id differed from the literal indexed value.
-  const [artifactTypeFilter, setArtifactTypeFilter] = useState(searchParams.get("artifact_type") ?? "");
+  const [ownArtifactTypeFilter, setArtifactTypeFilter] = useState(searchParams.get("artifact_type") ?? "");
+  const artifactTypeFilter = embedded?.artifactType ?? ownArtifactTypeFilter;
   const artifactType = canonicalArtifactView(artifactTypeFilter);
   const [artifactName, setArtifactName] = useState("");
-  const [query, setQuery] = useState(searchParams.get("q") ?? "");
-  const [searchMode, setSearchMode] = useState<TextMatchMode>(parseTextMatchMode(searchParams.get("search_mode")));
+  const [ownQuery, setQuery] = useState(searchParams.get("q") ?? "");
+  const [ownSearchMode, setSearchMode] = useState<TextMatchMode>(parseTextMatchMode(searchParams.get("search_mode")));
+  const query = embedded ? embedded.query : ownQuery;
+  const searchMode = embedded ? embedded.searchMode : ownSearchMode;
   const { timeFrom, timeTo, timeRangeInvalid, setTimeRange } = useGlobalTimeRange();
   const [mftDeletedOnly, setMftDeletedOnly] = useState(false);
   const [mftSuspiciousPathsOnly, setMftSuspiciousPathsOnly] = useState(false);
@@ -1052,6 +1060,15 @@ export default function ArtifactExplorer() {
   return (
     <div className="space-y-6">
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
+        {embedded ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted">{artifactViewLabel(artifactTypeFilter)}: its own view, with the filters below. The query above applies.</p>
+            <button disabled={!caseId || !selectedEventIds.length} onClick={() => setFindingDialogOpen(true)} className="rounded-2xl border border-line bg-abyss/80 px-4 py-2 text-sm text-muted disabled:opacity-50">
+              Create Finding from selected events
+            </button>
+          </div>
+        ) : (
+          <>
         <p className="font-mono text-xs uppercase tracking-[0.24em] text-accent">Case Workspace</p>
         <h2 className="mt-2 text-2xl font-semibold">Artifact Views</h2>
         <p className="mt-2 text-sm text-muted">
@@ -1140,6 +1157,8 @@ export default function ArtifactExplorer() {
             <SelectField label="Backend variant" value={backendVariant === "default" ? "" : backendVariant} options={["advanced", "all"]} emptyLabel="Default" onChange={(value) => setBackendVariant((value || "default") as "default" | "advanced" | "all")} />
           </div>
         </details>
+          </>
+        )}
 
         {artifactType === "mft" ? (
           <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4">
@@ -1183,7 +1202,7 @@ export default function ArtifactExplorer() {
                   </div>
                 </div>
               ) : null}
-              {caseId ? (
+              {caseId && !embedded ? (
                 <Link
                   to={`/cases/${caseId}/search?artifact_type=mft${evidenceIdFilter ? `&evidence_id=${encodeURIComponent(evidenceIdFilter)}` : ""}${hostFilter ? `&host=${encodeURIComponent(hostFilter)}` : ""}${query ? `&q=${encodeURIComponent(query)}` : ""}`}
                   className="rounded-xl border border-line bg-panel px-3 py-2 text-sm text-ink"
@@ -1194,13 +1213,13 @@ export default function ArtifactExplorer() {
             </div>
           </div>
         ) : null}
-        {artifactType === "prefetch" ? (
+        {artifactType === "prefetch" && !embedded ? (
           <div className="mt-4 rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 text-sm text-amber-100">
             <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-amber-200">Prefetch backend</p>
             <p className="mt-2">Internal prefetch_raw is active. PECmd is installed, but raw .pf parsing on this Linux runtime requires Windows decompression support, so the advanced PECmd rebuild action is disabled.</p>
           </div>
         ) : null}
-        {ezConfig ? (
+        {ezConfig && !embedded ? (
           <div className="mt-4 rounded-2xl border border-line bg-abyss/50 p-4">
             <div className="flex flex-wrap items-center gap-3">
               <span className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Backend</span>

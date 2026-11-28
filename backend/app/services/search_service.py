@@ -315,7 +315,7 @@ EVENT_SORTS = {
 # (keyword, number, date or IP), so OpenSearch sorts every match, not just the page on screen.
 # Free text (event.message, process.command_line, raw_summary) is not sortable without a reindex.
 SORTABLE_EVENT_FIELDS = frozenset({
-    "@timestamp", "risk_score", "event.severity", "event.category", "event.type", "event.action", "event.provider",
+    "@timestamp", "risk_score", "event.severity", "event.category", "event.type", "event.action", "event.outcome", "event.provider",
     "host.name", "user.name", "artifact.type", "artifact.name", "artifact.parser", "windows.event_id", "windows.channel",
     "file.name", "file.path", "file.size", "file.created", "file.modified", "file.accessed", "file.changed",
     "mft.entry_number", "mft.si_created", "mft.si_modified", "mft.si_accessed", "mft.si_changed",
@@ -323,7 +323,7 @@ SORTABLE_EVENT_FIELDS = frozenset({
     "process.name", "process.pid", "process.executable", "url.full", "url.domain", "browser.name",
     "network.source_ip", "network.source_port", "network.destination_ip", "network.destination_port",
     "destination.ip", "destination.port", "http.request.method", "http.response.status_code",
-    "linux.sender", "linux.recipient", "linux.queue_id", "linux.smtp_status",
+    "linux.sender", "linux.recipient", "linux.queue_id", "linux.smtp_status", "linux.line_number",
     "registry.key", "registry.path", "source_file", "evidence_id",
 })
 

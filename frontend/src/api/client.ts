@@ -3561,6 +3561,23 @@ export type SearchQuickFilter = {
   params: Record<string, unknown>;
 };
 
+export type SearchPreset = SearchQuickFilter & {
+  group: string;
+  os: string[];
+  source: "disk" | "memory";
+  description: string;
+  available: boolean;
+  reason: string | null;
+};
+
+export type SearchPresetsResponse = {
+  case_id: string;
+  platforms: string[];
+  sources: Array<"disk" | "memory">;
+  memory_families: Record<string, number>;
+  items: SearchPreset[];
+};
+
 export type SearchQuickFiltersResponse = {
   case_id: string;
   items: SearchQuickFilter[];
@@ -8299,7 +8316,7 @@ export const api = {
       marked_in_finding?: boolean;
       time_from?: string;
       time_to?: string;
-      sort?: "timestamp_desc" | "timestamp_asc" | "risk_desc" | "risk_asc" | "relevance";
+      sort?: "timestamp_desc" | "timestamp_asc" | "risk_desc" | "risk_asc" | "relevance" | `${string}:asc` | `${string}:desc`;
       page?: number;
       page_size?: number;
       cursor?: string;
@@ -8323,6 +8340,7 @@ export const api = {
     return request<SearchV2Response>(`/cases/${caseId}/search${query.size ? `?${query.toString()}` : ""}`);
   },
   getSearchQuickFilters: (caseId: string) => request<SearchQuickFiltersResponse>(`/cases/${caseId}/search/quick-filters`),
+  getSearchPresets: (caseId: string) => request<SearchPresetsResponse>(`/cases/${caseId}/search/presets`),
   searchAroundEvent: (caseId: string, eventId: string, params?: { window?: string; page_size?: number }) => {
     const query = new URLSearchParams();
     if (params?.window) query.set("window", params.window);

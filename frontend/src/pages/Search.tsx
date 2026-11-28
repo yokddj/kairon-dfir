@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, type CaseCapabilitiesResponse, type CaseCapability, type EventContextResponse, type EventMarking, type EventMarkingStatus, type InstallationSummary, type SearchQuickFilter, type SearchV2Response, type SearchV2Result } from "../api/client";
+import { api, type CaseCapabilitiesResponse, type CaseCapability, type EventContextResponse, type EventMarking, type EventMarkingStatus, type InstallationSummary, type SearchQuickFilter, type SearchPreset, type SearchV2Response, type SearchV2Result } from "../api/client";
 import { useFindingIndicators } from "../lib/useFindingIndicators";
 import ResponsiveDetailPanel, { useMinWidthQuery } from "../components/ResponsiveDetailPanel";
 import SearchBar from "../components/SearchBar";
@@ -15,7 +15,13 @@ import TimeRangeFilter from "../components/TimeRangeFilter";
 import { useGlobalTimeRange } from "../hooks/useGlobalTimeRange";
 import { NumberField, SelectField, TextField } from "../components/FilterField";
 import { buildFindingPrefillFromArtifact, type FindingPrefill } from "../lib/findingPrefill";
-import { artifactLabel } from "../lib/artifactRegistry";
+import { artifactEventView, artifactLabel, canonicalArtifactView } from "../lib/artifactRegistry";
+import { caseArtifactTypes, isMemoryFamily, MEMORY_PREFIX, resolveArtifactSelection } from "../lib/artifactCategories";
+import ArtifactPicker from "../components/search/ArtifactPicker";
+import PresetsDrawer from "../components/search/PresetsDrawer";
+import SyntaxHelp from "../components/search/SyntaxHelp";
+import EventTable, { type EventView, type SortField } from "../components/EventTable";
+import ArtifactExplorer, { addSyntaxTerm, SYNTAX_PIVOT_FIELDS } from "./ArtifactExplorer";
 import EmptyState from "../components/EmptyState";
 import NaturalLanguageSearchToggle from "../components/ai/NaturalLanguageSearchToggle";
 import { displaySourcePath } from "../lib/sourcePath";
@@ -24,11 +30,10 @@ import { displaySourcePath } from "../lib/sourcePath";
 const RESULT_WINDOW_LIMIT = 10000;
 
 type Scope = "events" | "findings" | "all";
-type SortValue = "timestamp_desc" | "timestamp_asc" | "risk_desc" | "risk_asc" | "relevance";
+type SortValue = "timestamp_desc" | "timestamp_asc" | "risk_desc" | "risk_asc" | "relevance" | `${string}:asc` | `${string}:desc`;
 type SourceCategory = string;
 type SearchPlatform = string;
-type SearchTab = "results" | "timeline" | "findings" | "artifact_views";
-type ArtifactViewMode = "auto" | "process" | "dns" | "downloads" | "defender" | "persistence" | "files" | "cloud_usb" | "generic";
+type SearchTab = "results" | "timeline" | "findings";
 type TableDensity = "compact" | "comfortable" | "expanded";
 type FilterOperator = "is" | "is not" | "contains" | "does not contain" | "exists" | "does not exist" | "starts with";
 type BuilderCondition = {
@@ -71,6 +76,14 @@ const severityOptions = ["critical", "high", "medium", "low", "info"];
 const findingStatusOptions = ["new", "reviewed", "confirmed", "dismissed"];
 const eventMarkingStatusOptions: EventMarkingStatus[] = ["suspicious", "important", "reviewed", "false_positive"];
 const SEARCH_UI_MAX_PAGE_SIZE = 500;
+// DNS lives in several sources with no shared artifact type (the DNS parser and Sysmon 22).
+const DNS_EVENT_TYPES = ["dns_query", "dns_query_failed", "dns_cache_entry", "dns_config", "sysmon_dns_query"];
+// These keep the views Artifact Views built for them: own endpoints or filters Search does not have.
+const EMBEDDED_ARTIFACT_VIEWS = new Set(["startup_persistence", "motw", "email", "email_store", "webmail_activity", "mft"]);
+// A typed table's "filter by this value": the filter-builder field for each, when it has one.
+const EVENT_TABLE_FILTER_FIELDS: Record<string, string> = { host: "host.name", user: "user.name", file_path: "file.path", domain: "url.domain", process_name: "process.name" };
+// The typed tables' header aliases, as the stored field Search sorts by.
+const EVENT_TABLE_SORT_ALIASES: Record<string, string> = { timestamp: "@timestamp", host: "host.name", user: "user.name", category: "event.category", artifact: "artifact.type", severity: "event.severity" };
 const pageSizeOptions = [50, 100, 250, 500];
 const riskPresets = [
   { label: "Low", min: "0", max: "29" },
@@ -115,7 +128,6 @@ const searchTabs: Array<{ id: SearchTab; label: string }> = [
   { id: "results", label: "Results" },
   { id: "timeline", label: "Search Timeline" },
   { id: "findings", label: "Findings" },
-  { id: "artifact_views", label: "Artifact Views" },
 ];
 
 function useDebouncedValue<T>(value: T, delayMs: number) {
@@ -198,7 +210,10 @@ function buildState(searchParams: URLSearchParams) {
     exclude_q: searchParams.get("exclude_q") ?? "",
     filters: parseBuilderFilters(searchParams.get("filters")),
     scope: (searchParams.get("scope") as Scope | null) ?? "all",
-    tab: ((searchParams.get("view") ?? searchParams.get("tab")) as SearchTab | null) ?? "results",
+    // "artifact_views" was a tab before the typed columns moved into the results themselves.
+    tab: (["results", "timeline", "findings"].includes(searchParams.get("view") ?? searchParams.get("tab") ?? "") ? (searchParams.get("view") ?? searchParams.get("tab")) : "results") as SearchTab,
+    category: searchParams.get("category") ?? "",
+    origin: (["disk", "memory"].includes(searchParams.get("origin") ?? "") ? searchParams.get("origin") : "") as "" | "disk" | "memory",
     sort,
     order: order ?? "",
     page: Number(searchParams.get("page") ?? "1") || 1,
@@ -453,29 +468,6 @@ function buildGroupedSearchSummary(results: SearchV2Result[], query: string, tot
     artifacts: topCounts(results.map((item) => asString(item.artifact_type || asRecord(asRecord(item.raw).artifact).type))),
     sourceFiles: topCounts(results.map((item) => fullSourceFile(item)).filter((item) => item && item !== "-"), 3),
   };
-}
-
-function deduceArtifactView(results: SearchV2Result[], preferredArtifactTypes: string[]): ArtifactViewMode {
-  const artifactHint = preferredArtifactTypes[0]?.toLowerCase() ?? "";
-  if (artifactHint.includes("dns")) return "dns";
-  if (artifactHint.includes("process") || artifactHint.includes("powershell") || artifactHint.includes("shell_history")) return "process";
-  if (artifactHint.includes("browser") || artifactHint.includes("bits")) return "downloads";
-  if (artifactHint.includes("defender") || artifactHint.includes("detection")) return "defender";
-  if (artifactHint.includes("autorun") || artifactHint.includes("scheduled_task") || artifactHint.includes("service") || artifactHint.includes("wmi") || artifactHint.includes("cron") || artifactHint.includes("systemd") || artifactHint.includes("sudoers")) return "persistence";
-  if (artifactHint.includes("mft") || artifactHint.includes("recycle") || artifactHint.includes("filesystem")) return "files";
-  if (artifactHint.includes("cloud") || artifactHint.includes("usb")) return "cloud_usb";
-  if (artifactHint.includes("linux_network") || artifactHint.includes("linux_ssh")) return "dns";
-
-  const sample = results.find((item) => item.kind === "event");
-  const raw = asRecord(sample?.raw);
-  if (raw.dns) return "dns";
-  if (raw.process) return "process";
-  if (raw.download || raw.bits || raw.browser) return "downloads";
-  if (raw.defender) return "defender";
-  if (raw.autoruns || raw.persistence || raw.scheduled_task || raw.service || raw.wmi) return "persistence";
-  if (raw.file || raw.mft || raw.recycle) return "files";
-  if (raw.cloud || raw.usb) return "cloud_usb";
-  return "generic";
 }
 
 function hasObservedValue(value: unknown): boolean {
@@ -744,6 +736,8 @@ type ColumnDef = {
   render: (result: SearchV2Result, summary: EntitySummary, pivot: PivotRenderer, density: TableDensity) => ReactNode;
   defaultWidth?: number;
   minWidth?: number;
+  /** The stored field the column sorts by on the server; free-text columns have none. */
+  sortField?: string;
 };
 
 function cellTextClass(density: TableDensity) {
@@ -764,97 +758,19 @@ function TruncatedCell({ value, density }: { value: unknown; density: TableDensi
 function genericColumns(timezone: string, installationsById: Map<string, InstallationSummary>): ColumnDef[] {
   return [
     { key: "timestamp", label: "Timestamp", defaultWidth: 180, minWidth: 140, render: (result, _summary, _pivot, density) => <TruncatedCell value={formatTimestamp(result.timestamp, timezone)} density={density} /> },
-    { key: "artifact", label: "Artifact", defaultWidth: 135, minWidth: 110, render: (result, _summary, pivot, density) => pivot({ label: "artifact type", field: "artifact.type", value: result.artifact_type, display: artifactLabel(result.artifact_type), className: cellTextClass(density) }) },
+    { key: "artifact", label: "Artifact", sortField: "artifact.type", defaultWidth: 135, minWidth: 110, render: (result, _summary, pivot, density) => pivot({ label: "artifact type", field: "artifact.type", value: result.artifact_type, display: artifactLabel(result.artifact_type), className: cellTextClass(density) }) },
     { key: "source", label: "Source", defaultWidth: 190, minWidth: 130, render: (result) => <SourceBadge result={result} /> },
     ...(installationsById.size > 0 ? [{ key: "installation", label: "Installation", defaultWidth: 150, minWidth: 110, render: (result: SearchV2Result) => <InstallationBadge result={result} installationsById={installationsById} /> } satisfies ColumnDef] : []),
     // The parser is part of the Source badge and of the event detail; a column of its own only took width.
-    { key: "source_file", label: "Source file", defaultWidth: 260, minWidth: 150, render: (result, _summary, pivot, density) => pivot({ label: "source file", field: "source_file", value: fullSourceFile(result), operator: "contains", className: cellTextClass(density) }) },
-    { key: "type", label: "Event Type / Finding Type", defaultWidth: 180, minWidth: 130, render: (result, _summary, pivot, density) => pivot({ label: "event type", field: "event.type", value: result.event_type, display: applyCellFallbacks(result.event_type), className: cellTextClass(density) }) },
-    { key: "host", label: "Host", defaultWidth: 145, minWidth: 110, render: (_result, summary, pivot, density) => pivot({ label: "host", field: "host.name", value: summary.primaryHost, className: cellTextClass(density) }) },
-    { key: "user", label: "User", defaultWidth: 150, minWidth: 110, render: (_result, summary, pivot, density) => pivot({ label: "user", field: "user.name", value: summary.primaryUser, className: cellTextClass(density) }) },
+    { key: "source_file", label: "Source file", sortField: "source_file", defaultWidth: 260, minWidth: 150, render: (result, _summary, pivot, density) => pivot({ label: "source file", field: "source_file", value: fullSourceFile(result), operator: "contains", className: cellTextClass(density) }) },
+    { key: "type", label: "Event Type / Finding Type", sortField: "event.type", defaultWidth: 180, minWidth: 130, render: (result, _summary, pivot, density) => pivot({ label: "event type", field: "event.type", value: result.event_type, display: applyCellFallbacks(result.event_type), className: cellTextClass(density) }) },
+    { key: "host", label: "Host", sortField: "host.name", defaultWidth: 145, minWidth: 110, render: (_result, summary, pivot, density) => pivot({ label: "host", field: "host.name", value: summary.primaryHost, className: cellTextClass(density) }) },
+    { key: "user", label: "User", sortField: "user.name", defaultWidth: 150, minWidth: 110, render: (_result, summary, pivot, density) => pivot({ label: "user", field: "user.name", value: summary.primaryUser, className: cellTextClass(density) }) },
     { key: "entity", label: "Key Entity", defaultWidth: 250, minWidth: 150, render: (_result, summary, pivot, density) => pivot({ label: "key entity", field: "message", value: summary.keyEntity, operator: "contains", className: cellTextClass(density) }) },
     { key: "message", label: "Snippet", defaultWidth: 320, minWidth: 180, render: (_result, summary, _pivot, density) => <span data-testid="search-snippet-cell" className={cellTextClass(density)} title={summary.compactMessage}>{applyCellFallbacks(summary.compactMessage)}</span> },
     { key: "risk", label: "Risk", defaultWidth: 95, minWidth: 80, render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
     { key: "review", label: "Review", defaultWidth: 130, minWidth: 100, render: (result) => <MarkingBadge marking={getResultMarking(result)} /> },
   ];
-}
-
-function specializedColumns(view: ArtifactViewMode, timezone: string): ColumnDef[] {
-  const timestamp = { key: "timestamp", label: "Timestamp", render: (result: SearchV2Result, _summary: EntitySummary, _pivot: PivotRenderer, density: TableDensity) => <TruncatedCell value={formatTimestamp(result.timestamp, timezone)} density={density} /> };
-  switch (view) {
-    case "process":
-      return [
-        timestamp,
-        { key: "parent", label: "Parent", render: (result, _summary, _pivot, density) => <TruncatedCell value={applyCellFallbacks(asRecord(asRecord(result.raw).process).parent_name, asRecord(asRecord(result.raw).process).parent_command_line)} density={density} /> },
-        { key: "process", label: "Process", render: (result, _summary, _pivot, density) => <TruncatedCell value={applyCellFallbacks(asRecord(asRecord(result.raw).process).name, asRecord(asRecord(result.raw).process).path)} density={density} /> },
-        { key: "command_line", label: "Command Line", render: (result, _summary, _pivot, density) => <span className={cellTextClass(density)} title={asString(asRecord(asRecord(result.raw).process).command_line)}>{applyCellFallbacks(asRecord(asRecord(result.raw).process).command_line)}</span> },
-        { key: "user", label: "User", render: (_result, summary, _pivot, density) => <TruncatedCell value={summary.primaryUser} density={density} /> },
-        { key: "host", label: "Host", render: (_result, summary, _pivot, density) => <TruncatedCell value={summary.primaryHost} density={density} /> },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    case "dns":
-      return [
-        timestamp,
-        { key: "domain", label: "Domain", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).dns).domain) },
-        { key: "record_type", label: "Record Type", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).dns).record_type) },
-        { key: "data", label: "IP / Data", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).dns).ip, asRecord(asRecord(result.raw).dns).answer) },
-        { key: "status", label: "Status", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).dns).status, result.severity) },
-        { key: "process", label: "Process", render: (_result, summary) => applyCellFallbacks(summary.primaryProcess) },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    case "downloads":
-      return [
-        timestamp,
-        { key: "source", label: "Source", render: (result) => artifactLabel(result.artifact_type) },
-        { key: "url", label: "URL", render: (result, _summary, _pivot, density) => <span className={cellTextClass(density)} title={asString(asRecord(asRecord(result.raw).download).url || asRecord(asRecord(result.raw).browser).url || asRecord(asRecord(result.raw).bits).remote_url)}>{applyCellFallbacks(asRecord(asRecord(result.raw).download).url, asRecord(asRecord(result.raw).browser).url, asRecord(asRecord(result.raw).bits).remote_url)}</span> },
-        { key: "file", label: "File", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).download).file_name, asRecord(asRecord(result.raw).file).name) },
-        { key: "target_path", label: "Target Path", render: (_result, summary, _pivot, density) => <span className={cellTextClass(density)} title={summary.primaryPath}>{applyCellFallbacks(summary.primaryPath)}</span> },
-        { key: "state", label: "State", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).bits).state, result.event_type) },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    case "defender":
-      return [
-        timestamp,
-        { key: "threat", label: "Threat", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).defender).threat_name, result.title) },
-        { key: "action", label: "Action", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).defender).action) },
-        { key: "path", label: "Path", render: (_result, summary, _pivot, density) => <span className={cellTextClass(density)} title={summary.primaryPath}>{applyCellFallbacks(summary.primaryPath)}</span> },
-        { key: "severity", label: "Severity", render: (result) => <ResultBadge tone={severityTone(result.severity)}>{applyCellFallbacks(result.severity)}</ResultBadge> },
-        { key: "status", label: "Status", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).defender).status) },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    case "persistence":
-      return [
-        timestamp,
-        { key: "mechanism", label: "Mechanism", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).persistence).mechanism) },
-        { key: "name", label: "Name", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).persistence).name, asRecord(asRecord(result.raw).autoruns).entry) },
-        { key: "command", label: "Command", render: (result, _summary, _pivot, density) => <span className={cellTextClass(density)} title={asString(asRecord(asRecord(result.raw).process).command_line || asRecord(asRecord(result.raw).persistence).command || asRecord(asRecord(result.raw).autoruns).command_line)}>{applyCellFallbacks(asRecord(asRecord(result.raw).persistence).command, asRecord(asRecord(result.raw).autoruns).command_line, asRecord(asRecord(result.raw).process).command_line)}</span> },
-        { key: "path", label: "Path", render: (_result, summary, _pivot, density) => <span className={cellTextClass(density)} title={summary.primaryPath}>{applyCellFallbacks(summary.primaryPath)}</span> },
-        { key: "scope", label: "User / Scope", render: (result, summary) => applyCellFallbacks(summary.primaryUser, asRecord(asRecord(result.raw).persistence).scope) },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    case "files":
-      return [
-        timestamp,
-        { key: "action", label: "Action", render: (result) => applyCellFallbacks(result.event_type) },
-        { key: "path", label: "Path", render: (_result, summary, _pivot, density) => <span className={cellTextClass(density)} title={summary.primaryPath}>{applyCellFallbacks(summary.primaryPath)}</span> },
-        { key: "extension", label: "Extension", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).file).extension) },
-        { key: "deleted", label: "Deleted", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).file).deleted, asRecord(asRecord(result.raw).mft).is_deleted) },
-        { key: "size", label: "Size", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).file).size) },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    case "cloud_usb":
-      return [
-        timestamp,
-        { key: "type", label: "Type", render: (result) => applyCellFallbacks(artifactLabel(result.artifact_type), humanizeToken(result.event_type)) },
-        { key: "entity", label: "Entity", render: (_result, summary) => applyCellFallbacks(summary.keyEntity) },
-        { key: "direction", label: "Direction / Device", render: (result) => applyCellFallbacks(asRecord(asRecord(result.raw).cloud).direction, asRecord(asRecord(result.raw).usb).device_type) },
-        { key: "path", label: "Path", render: (_result, summary, _pivot, density) => <span className={cellTextClass(density)} title={summary.primaryPath}>{applyCellFallbacks(summary.primaryPath)}</span> },
-        { key: "user", label: "User", render: (_result, summary) => applyCellFallbacks(summary.primaryUser) },
-        { key: "risk", label: "Risk", render: (result) => <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge> },
-      ];
-    default:
-      return genericColumns(timezone, new Map());
-  }
 }
 
 function SearchTable({
@@ -905,19 +821,27 @@ function SearchTable({
   const cellClass = density === "compact" ? "min-w-0 px-3 py-2.5 align-top" : density === "comfortable" ? "min-w-0 px-4 py-3.5 align-top" : "min-w-0 px-4 py-4 align-top";
   const headClass = density === "compact" ? "relative px-3 py-2.5 text-left" : "relative px-4 py-3 text-left";
 
-  function handleSort(key: string) {
-    if (key === "timestamp") {
+  function isSortable(column: ColumnDef) {
+    return column.key === "timestamp" || column.key === "risk" || Boolean(column.sortField);
+  }
+
+  function handleSort(column: ColumnDef) {
+    if (column.key === "timestamp") {
       onSortChange(sort === "timestamp_asc" ? "timestamp_desc" : "timestamp_asc");
       return;
     }
-    if (key === "risk") {
+    if (column.key === "risk") {
       onSortChange(sort === "risk_asc" ? "risk_desc" : "risk_asc");
+      return;
     }
+    // Server-side, so the order holds for every match and not only this page.
+    if (column.sortField) onSortChange(sort === `${column.sortField}:asc` ? `${column.sortField}:desc` : `${column.sortField}:asc`);
   }
 
-  function sortIndicator(key: string) {
-    if (key === "timestamp" && sort.startsWith("timestamp_")) return sort === "timestamp_asc" ? "↑" : "↓";
-    if (key === "risk" && sort.startsWith("risk_")) return sort === "risk_asc" ? "↑" : "↓";
+  function sortIndicator(column: ColumnDef) {
+    if (column.key === "timestamp" && sort.startsWith("timestamp_")) return sort === "timestamp_asc" ? "↑" : "↓";
+    if (column.key === "risk" && sort.startsWith("risk_")) return sort === "risk_asc" ? "↑" : "↓";
+    if (column.sortField && sort.startsWith(`${column.sortField}:`)) return sort.endsWith(":asc") ? "↑" : "↓";
     return null;
   }
 
@@ -982,10 +906,14 @@ function SearchTable({
               </th>
               {columns.map((column) => (
                 <th key={column.key} className={headClass}>
-                  <button type="button" onClick={() => handleSort(column.key)} className="inline-flex items-center gap-2">
-                    <span>{column.label}</span>
-                    {sortIndicator(column.key) ? <span>{sortIndicator(column.key)}</span> : null}
-                  </button>
+                  {isSortable(column) ? (
+                    <button type="button" onClick={() => handleSort(column)} className="inline-flex items-center gap-2" title={`Sort all results by ${column.label}`}>
+                      <span>{column.label}</span>
+                      {sortIndicator(column) ? <span>{sortIndicator(column)}</span> : null}
+                    </button>
+                  ) : (
+                    <span title="Free text: not sortable">{column.label}</span>
+                  )}
                   <button
                     type="button"
                     aria-label={`Resize ${column.label} column`}
@@ -1461,12 +1389,7 @@ export default function Search() {
       if (allChecked) return current.filter((id) => !ids.includes(id));
       return Array.from(new Set([...current, ...ids]));
     });
-  // "auto" keeps the existing heuristic (deduceArtifactView); any other
-  // value pins the Artifact view's column layout explicitly so it no
-  // longer flips depending on filter order or which result happens to be
-  // first on the current page -- most useful for "dns", since that mode
-  // was previously only reachable by accident.
-  const [manualArtifactView, setManualArtifactView] = useState<ArtifactViewMode | "auto">("auto");
+  const [presetsOpen, setPresetsOpen] = useState(false);
   const [draftCondition, setDraftCondition] = useState<BuilderCondition>({ field: "artifact.type", operator: "is", value: "", negate: false });
   const [filterBuilderError, setFilterBuilderError] = useState("");
   const debouncedQuery = useDebouncedValue(queryInput, 300);
@@ -1531,6 +1454,43 @@ export default function Search() {
     }, { replace: true });
   }, [debouncedQuery, setSearchParams, state.q]);
 
+  const scopedEvidenceId = state.evidence_id || selectedEvidenceId;
+  const presetsQuery = useQuery({
+    queryKey: ["search-presets", resolvedCaseId],
+    queryFn: () => api.getSearchPresets(resolvedCaseId),
+    enabled: Boolean(resolvedCaseId),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const facetsQuery = useQuery({
+    queryKey: ["search-v2-facets", resolvedCaseId, scopedEvidenceId || ""],
+    queryFn: () => api.searchFacets({ caseId: resolvedCaseId, evidenceId: scopedEvidenceId || undefined }),
+    enabled: Boolean(resolvedCaseId),
+    staleTime: 15_000,
+    refetchOnWindowFocus: false,
+  });
+  // Every artifact type the case holds, grouped by category: disk ones from the facet counts,
+  // memory families from the memory index. registry_persistence is listed as "Startup & Persistence".
+  const artifactEntries = useMemo(() => {
+    const facets = facetsQuery.data ?? {};
+    const diskCounts: Record<string, number> = { ...(facets["artifact.type"] ?? facets.artifact_type ?? {}) };
+    const dnsCount = Number(facets.derived?.dns ?? 0);
+    if (dnsCount > 0) diskCounts.dns = dnsCount;
+    return caseArtifactTypes(diskCounts, presetsQuery.data?.memory_families ?? {}, artifactLabel);
+  }, [facetsQuery.data, presetsQuery.data?.memory_families]);
+  const artifactSelection = useMemo(
+    () => resolveArtifactSelection(artifactEntries, { types: state.artifact_type, category: state.category, origin: state.origin }),
+    [artifactEntries, state.artifact_type, state.category, state.origin],
+  );
+  // DNS has no artifact type of its own: it is the DNS event types, wherever they were logged.
+  const dnsOnly = artifactSelection.artifact_type.length === 1 && artifactSelection.artifact_type[0] === "dns";
+  // A few types keep the view Artifact Views built for them (own endpoint or own filters).
+  const embeddedArtifactType = useMemo(() => {
+    const [only, ...rest] = artifactSelection.artifact_type;
+    if (!only || rest.length || state.tab !== "results" || artifactSelection.source_category === "Memory") return "";
+    if (!EMBEDDED_ARTIFACT_VIEWS.has(canonicalArtifactView(only)) && !EMBEDDED_ARTIFACT_VIEWS.has(only)) return "";
+    return only === "registry_persistence" ? "startup_persistence" : only;
+  }, [artifactSelection, state.tab]);
   const searchRequestState = useMemo(
     () => ({
       q: state.q,
@@ -1538,13 +1498,13 @@ export default function Search() {
       exclude_q: state.exclude_q,
       filters: state.filters,
       scope: state.scope,
-      artifact_type: state.artifact_type.length ? state.artifact_type : registryDefaultFilters.artifact_type,
+      artifact_type: dnsOnly ? [] : artifactSelection.artifact_type.length ? artifactSelection.artifact_type : registryDefaultFilters.artifact_type,
       parser: state.parser,
       backend_variant: state.backend_variant,
       parser_backend: state.parser_backend,
-      exclude_artifact_type: state.exclude_artifact_type,
+      exclude_artifact_type: [...state.exclude_artifact_type, ...artifactSelection.exclude_artifact_type],
       exclude_parser: state.exclude_parser,
-      event_type: state.event_type,
+      event_type: dnsOnly ? [...state.event_type, ...DNS_EVENT_TYPES] : state.event_type,
       event_category: state.event_category,
       severity: state.severity,
       status: state.status,
@@ -1573,7 +1533,7 @@ export default function Search() {
       hide_routine: state.hide_routine,
       evidence_id: state.evidence_id || selectedEvidenceId,
       platform: state.platform || registryDefaultFilters.platform,
-      source_category: state.source_category || registryDefaultFilters.source_category,
+      source_category: state.source_category || artifactSelection.source_category || registryDefaultFilters.source_category,
       time_from: state.time_from,
       time_to: state.time_to,
       sort: state.sort,
@@ -1581,7 +1541,7 @@ export default function Search() {
       page_size: state.page_size,
       cursor: undefined,
     }),
-    [activeHost, activeHostId, registryDefaultFilters, selectedEvidenceId, selectedHost, state],
+    [activeHost, activeHostId, artifactSelection, dnsOnly, registryDefaultFilters, selectedEvidenceId, selectedHost, state],
   );
 
   const searchQuery = useQuery({
@@ -1638,25 +1598,11 @@ export default function Search() {
         include_highlights: true,
         include_facets: true,
       }),
-    enabled: Boolean(resolvedCaseId) && !contextResponse,
+    enabled: Boolean(resolvedCaseId) && !contextResponse && !embeddedArtifactType,
     staleTime: 10_000,
     refetchOnWindowFocus: false,
   });
 
-  const quickFiltersQuery = useQuery({
-    queryKey: ["search-v2-quick-filters", resolvedCaseId],
-    queryFn: () => api.getSearchQuickFilters(resolvedCaseId),
-    enabled: Boolean(resolvedCaseId),
-    staleTime: 60_000,
-    refetchOnWindowFocus: false,
-  });
-  const facetsQuery = useQuery({
-    queryKey: ["search-v2-facets", resolvedCaseId, searchRequestState.evidence_id || ""],
-    queryFn: () => api.searchFacets({ caseId: resolvedCaseId, evidenceId: searchRequestState.evidence_id || undefined }),
-    enabled: Boolean(resolvedCaseId),
-    staleTime: 15_000,
-    refetchOnWindowFocus: false,
-  });
 
   const response = contextResponse ?? searchQuery.data;
   const globalFacets = facetsQuery.data ?? {};
@@ -1691,13 +1637,6 @@ export default function Search() {
   }, [registryFacetData.capability, state.domain_scope, state.workbench]);
   const platformOptions = useMemo(() => withCurrentOption(registrySelectOptions(registryFacetData.platform ?? [], "All platforms"), state.platform), [registryFacetData.platform, state.platform]);
   const sourceCategoryOptions = useMemo(() => withCurrentOption(registrySelectOptions(registryFacetData.source_category ?? [], "All sources"), state.source_category), [registryFacetData.source_category, state.source_category]);
-  const artifactTypeOptions = useMemo(() => {
-    const counts = globalFacets.artifact_type ?? response?.facets?.artifact_type ?? {};
-    return withCurrentOption(
-      [{ value: "", label: "Any" }, ...Object.keys(counts).map((option) => ({ value: option, label: formatFacetOption(option, globalFacets.artifact_type) }))],
-      state.artifact_type[0] ?? "",
-    );
-  }, [globalFacets.artifact_type, response?.facets?.artifact_type, state.artifact_type]);
   const registryPresets = useMemo(() => (registry?.search?.presets ?? []).filter((item) => (!state.workbench || item.workbench === state.workbench) && (!state.domain_scope || item.domain === state.domain_scope) && (!state.capability || item.capability_id === state.capability)), [registry?.search?.presets, state.capability, state.domain_scope, state.workbench]);
   const results = response?.results ?? [];
   const indicatorEntities = useMemo(() =>
@@ -1787,11 +1726,24 @@ export default function Search() {
       setBulkMarking(false);
     }
   }
-  const activeView = useMemo(
-    () => (manualArtifactView === "auto" ? deduceArtifactView(eventResults, state.artifact_type) : manualArtifactView),
-    [manualArtifactView, eventResults, state.artifact_type],
-  );
-  const artifactColumns = useMemo(() => specializedColumns(activeView, effectiveTimezone), [activeView, effectiveTimezone]);
+  // One artifact type (or several sharing a layout) gets that type's own columns, as Artifact Views
+  // had them; a few types keep the dedicated view Artifact Views built for them. Mixed results,
+  // findings and memory-only searches keep the generic table.
+  const typedView = useMemo((): { kind: "table"; view: EventView } | null => {
+    if (contextResponse || state.scope === "findings" || embeddedArtifactType) return null;
+    const types = artifactSelection.artifact_type.length ? artifactSelection.artifact_type : dnsOnly ? ["dns"] : [];
+    if (!types.length || artifactSelection.source_category === "Memory") return null;
+    const views = new Set(types.map((type) => artifactEventView(type)));
+    if (views.size !== 1) return null;
+    return { kind: "table", view: [...views][0] as EventView };
+  }, [artifactSelection, contextResponse, dnsOnly, embeddedArtifactType, state.scope]);
+  const typedItems = useMemo(() => eventResults.map((result) => ({ ...asRecord(result.raw), id: result.id })), [eventResults]);
+  const eventTableSort = useMemo((): { field: SortField | undefined; order: "asc" | "desc" } => {
+    if (state.sort.startsWith("timestamp_")) return { field: "@timestamp", order: state.sort === "timestamp_asc" ? "asc" : "desc" };
+    if (state.sort.startsWith("risk_")) return { field: "risk_score", order: state.sort === "risk_asc" ? "asc" : "desc" };
+    const [field, order] = state.sort.split(":");
+    return order ? { field: field as SortField, order: order === "asc" ? "asc" : "desc" } : { field: undefined, order: "desc" };
+  }, [state.sort]);
   const genericResultColumns = useMemo(() => genericColumns(effectiveTimezone, installationsById), [effectiveTimezone, installationsById]);
   const activeFilterChips = useMemo(() => {
     const chips: Array<{ key: string; label: string; clear: Record<string, string | null> }> = [];
@@ -1914,6 +1866,30 @@ export default function Search() {
     updateParams({ sort: nextSort, order: null });
   }
 
+  function handleEventTableSort(column: SortField) {
+    const field = EVENT_TABLE_SORT_ALIASES[column] ?? column;
+    if (field === "@timestamp") return updateBackendSort(state.sort === "timestamp_desc" ? "timestamp_asc" : "timestamp_desc");
+    if (field === "risk_score") return updateBackendSort(state.sort === "risk_desc" ? "risk_asc" : "risk_desc");
+    updateBackendSort(state.sort === `${field}:desc` ? `${field}:asc` : `${field}:desc`);
+  }
+
+  function handleEventTableFilter(field: string, value: string, exclude: boolean) {
+    if (SYNTAX_PIVOT_FIELDS.has(field)) {
+      setQueryInput(addSyntaxTerm(queryInput, field, value, exclude)); // through the debounce, which owns ?q=
+      return;
+    }
+    const builderField = EVENT_TABLE_FILTER_FIELDS[field];
+    if (builderField) {
+      addBuilderCondition({ field: builderField, operator: exclude ? "is not" : "is", value, negate: false });
+      return;
+    }
+    if (!exclude && (field === "file_name" || field === "ip" || field === "hash")) {
+      updateParams({ [field]: value });
+      return;
+    }
+    updateParams({ exclude_q: [state.exclude_q, value].filter(Boolean).join(" ") });
+  }
+
   function handleSelect(result: SearchV2Result) {
     setSelectedId(result.id);
     setSearchParams((current) => {
@@ -1997,13 +1973,19 @@ export default function Search() {
       artifact_type: Array.isArray(item.params.artifact_type) ? joinParam(item.params.artifact_type as string[]) : null,
       severity: Array.isArray(item.params.severity) ? joinParam(item.params.severity as string[]) : null,
       process_name: item.params.process_name ? asString(item.params.process_name) : null,
+      // A preset says exactly what it searches: the category and origin chosen before give way.
+      source_category: item.params.source_category ? asString(item.params.source_category) : null,
+      category: null,
+      origin: null,
+      sort: null,
+      order: null,
     };
     if (searchRequestState.evidence_id && !state.evidence_id) updates.evidence_id = searchRequestState.evidence_id;
     if (searchRequestState.host && !state.host) updates.host = searchRequestState.host;
     // Text that is part of the filter (an OR the other params cannot express)
     // goes into the visible query box, matched with the default smart mode.
     // The analyst's own text is kept unless it came from another quick filter.
-    const quickQueries = new Set((quickFiltersQuery.data?.items ?? []).map((entry) => asString(entry.params.q)).filter(Boolean));
+    const quickQueries = new Set((presetsQuery.data?.items ?? []).map((entry) => asString(entry.params.q)).filter(Boolean));
     const nextQuery = item.params.q ? asString(item.params.q) : quickQueries.has(state.q) ? "" : null;
     if (nextQuery !== null) {
       updates.search_mode = null;
@@ -2347,7 +2329,7 @@ export default function Search() {
         <h2 className="mt-2 text-2xl font-semibold">Investigation Search</h2>
         <p className="mt-2 text-sm text-muted">Compact investigation workspace with tables, pivots and artifact-specific views.</p>
 
-        <div className="mt-5 grid gap-3 lg:grid-cols-[1fr,auto,auto,auto]">
+        <div className="mt-5 grid gap-3 lg:grid-cols-[1fr,auto,auto,auto,auto]">
           <div className="min-w-0">
             <span className="mb-2 block font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Search query</span>
             <SearchBar ariaLabel="Search query" value={queryInput} onChange={setQueryInput} placeholder="Search commands, paths, hashes, domains or text" />
@@ -2384,18 +2366,12 @@ export default function Search() {
               </div>
             ) : null}
             {syntaxHelpOpen ? (
-              <div data-testid="search-syntax-help" className="mt-3 rounded-2xl border border-line bg-abyss/70 p-4 text-sm text-muted">
-                <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Supported syntax</p>
-                <div className="mt-3 space-y-1 font-mono text-xs text-slate-200">
-                  <p>artifact.type:ntfs risk_score&gt;=70</p>
-                  <p>process.name:powershell.exe EncodedCommand</p>
-                  <p>file.name:"invoice.docm"</p>
-                  <p>host.name:"TEST-WIN10-01"</p>
-                  <p>email.from.domain:suspicious.example</p>
-                  <p>detection.source:sigma</p>
-                  <p>stable_event_id:5e9c...</p>
-                </div>
-              </div>
+              <SyntaxHelp
+                onPick={(example) => {
+                  setQueryInput(example);
+                  setSyntaxHelpOpen(false);
+                }}
+              />
             ) : null}
           </div>
           <div className="self-start lg:w-36">
@@ -2407,7 +2383,37 @@ export default function Search() {
           <button type="button" onClick={resetFilters} className="self-end rounded-2xl border border-line bg-white/5 px-4 py-3 text-sm text-muted">
             Clear filters
           </button>
+          <button
+            type="button"
+            aria-expanded={presetsOpen}
+            onClick={() => setPresetsOpen((current) => !current)}
+            className="self-end rounded-2xl border border-amber/50 bg-amber/10 px-4 py-3 text-sm font-medium text-amber hover:bg-amber/15"
+          >
+            Predefined searches
+            {presetsQuery.data ? <span className="ml-2 rounded-full bg-amber/20 px-2 py-0.5 font-mono text-xs">{presetsQuery.data.items.filter((item) => item.available).length}</span> : null}
+          </button>
         </div>
+
+        {presetsOpen ? (
+          <PresetsDrawer
+            data={presetsQuery.data}
+            onClose={() => setPresetsOpen(false)}
+            onApply={(preset) => {
+              applyQuickFilter(preset);
+              setPresetsOpen(false);
+            }}
+          />
+        ) : null}
+
+        <ArtifactPicker
+          entries={artifactEntries}
+          category={state.category}
+          artifactType={state.artifact_type.length === 1 ? (state.source_category.toLowerCase() === "memory" && isMemoryFamily(state.artifact_type[0]) ? `${MEMORY_PREFIX}${state.artifact_type[0]}` : state.artifact_type[0]) : ""}
+          origin={state.origin}
+          hasDisk={(presetsQuery.data?.sources ?? ["disk"]).includes("disk")}
+          hasMemory={(presetsQuery.data?.sources ?? []).includes("memory")}
+          onChange={({ category, artifactType, origin }) => updateParams({ category: category || null, artifact_type: artifactType || null, origin: origin || null, source_category: null, sort: null, order: null })}
+        />
 
         <div className="mt-4 grid gap-4 xl:grid-cols-2">
           <TimeRangeFilter timeFrom={state.time_from} timeTo={state.time_to} onChange={(range) => updateParams({ time_from: range.from, time_to: range.to })} />
@@ -2435,7 +2441,7 @@ export default function Search() {
                 </span>
               ) : null}
             </span>
-            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">Scope &middot; Artifact type &middot; Host &middot; Capability &middot; Risk &middot; Markings &middot; Advanced</span>
+            <span className="font-mono text-[11px] uppercase tracking-[0.14em] text-muted">Scope &middot; Evidence &middot; Host &middot; Capability &middot; Risk &middot; Markings &middot; Advanced</span>
           </summary>
           <div className="space-y-4 px-4 pb-4">
         <div className="grid gap-4 md:grid-cols-2">
@@ -2444,16 +2450,6 @@ export default function Search() {
         </div>
 
         <div className="grid gap-4 md:grid-cols-2">
-          <label className="block">
-            <span className="mb-2 block font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Artifact type</span>
-            <select aria-label="Artifact type" value={state.artifact_type[0] ?? ""} onChange={(event) => updateParams({ artifact_type: event.target.value })} className="w-full rounded-2xl border border-line bg-abyss/80 px-4 py-3 text-sm outline-none focus:border-accent/50">
-              {artifactTypeOptions.map((option) => (
-                <option key={option.value || "any-artifact"} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
           <TextField label="Evidence" value={searchRequestState.evidence_id} onChange={(value) => updateParams({ evidence_id: value })} placeholder="evidence id" />
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
@@ -2610,11 +2606,6 @@ export default function Search() {
               Clear exclusions
             </button>
           ) : null}
-          {(quickFiltersQuery.data?.items ?? []).map((item) => (
-            <button key={item.id} type="button" onClick={() => applyQuickFilter(item)} className="rounded-full border border-line px-3 py-1.5 text-xs text-muted">
-              {item.label}
-            </button>
-          ))}
           {registryPresets.slice(0, 8).map((item) => (
             <button key={item.id} type="button" onClick={() => applyRegistryPreset(item)} className="rounded-full border border-accent/30 bg-accent/8 px-3 py-1.5 text-xs text-slate-200">
               {item.label}
@@ -2775,227 +2766,229 @@ export default function Search() {
         </aside>
         ) : null}
 
-        <section className="min-w-0 space-y-4">
-          <div className="rounded-[24px] border border-line bg-panel/70 p-5 shadow-panel">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Workspace</p>
-                <p className="mt-1 text-sm text-muted">
-                  {searchQuery.isLoading && !contextResponse
-                    ? "Searching…"
-                    : results.length
-                      ? `${(response?.total ?? results.length).toLocaleString()} matches`
-                      : `${(response?.total ?? 0).toLocaleString()} matches`}
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <label className="text-xs text-muted">
-                  Density
-                  <select aria-label="Density" value={density} onChange={(event) => setDensity(event.target.value as TableDensity)} className="ml-2 rounded-xl border border-line bg-abyss/80 px-3 py-2 text-xs">
-                    <option value="compact">Compact</option>
-                    <option value="comfortable">Comfortable</option>
-                    <option value="expanded">Expanded</option>
-                  </select>
-                </label>
-                <div className="flex gap-2">
-                  {searchTabs.map((item) => (
-                    <button key={item.id} type="button" onClick={() => updateParams({ tab: item.id })} className={`rounded-full px-3 py-1.5 text-xs ${state.tab === item.id ? "bg-accent text-abyss" : "border border-line text-muted"}`}>
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-                <label
-                  className="flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-xs text-muted"
-                  title="Hides process starts of core system processes (svchost.exe, services.exe, systemd daemons...) only when the image path and the parent are the expected ones. A masquerading process stays visible."
-                >
-                  <input
-                    type="checkbox"
-                    checked={state.hide_routine === "true"}
-                    onChange={(event) => updateParams({ hide_routine: event.target.checked ? "true" : null })}
-                  />
-                  Hide routine system activity
-                </label>
-                {state.tab === "timeline" ? (
-                  <label className="flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-xs text-muted">
-                    <input
-                      type="checkbox"
-                      checked={state.include_filesystem_timeline === "true"}
-                      onChange={(event) => updateParams({ include_filesystem_timeline: event.target.checked ? "true" : null, tab: "timeline" })}
-                    />
-                    Include filesystem/MFT events
-                  </label>
-                ) : null}
-              </div>
-            </div>
-            <div className="mt-4">{renderPaginationControls("top")}</div>
-          </div>
-
-          {searchQuery.isLoading && !response ? <div className="rounded-[24px] border border-line bg-panel/70 p-6 text-sm text-muted shadow-panel">Loading investigation results…</div> : null}
-          {searchQuery.isError && !parsedSearchError?.inline ? <div className="rounded-[24px] border border-danger/40 bg-danger/10 p-6 text-sm text-danger shadow-panel">{parsedSearchError?.message ?? (searchQuery.error as Error).message}</div> : null}
-          {!searchQuery.isLoading && !searchQuery.isError && hasFalseEmptyPage ? (
-            <div className="rounded-[24px] border border-warning/40 bg-warning/10 p-6 text-sm text-warning shadow-panel">
-              <p className="font-medium text-warning">Pagination returned an empty page</p>
-              <p className="mt-2">There are {response?.total ?? 0} matching results, but page {currentPage} returned none. Go back one page or narrow the query.</p>
-            </div>
-          ) : null}
-          {!searchQuery.isLoading && !searchQuery.isError && !results.length && !hasFalseEmptyPage ? (
-            <EmptyState
-              className="shadow-panel"
-              testId="search-empty-state"
-              title={activeFilterChips.length ? "No events match the current query and filters" : "Search indexed evidence"}
-              description={
-                activeFilterChips.length
-                  ? "This can happen when the query is too specific, a filter excludes the host/evidence that has the data, or the matching evidence hasn't been indexed yet."
-                  : "Enter a quick filter, a full path, domain, IOC or process name, or apply a filter from the panel above. Results come from evidence that has already been indexed for this case."
-              }
-              action={
-                activeFilterChips.length ? (
-                  <button type="button" onClick={resetFilters} className="rounded-2xl border border-line bg-abyss/80 px-4 py-2 text-sm text-muted hover:border-accent/40 hover:text-accent">
-                    Clear query and filters
-                  </button>
-                ) : undefined
-              }
-            />
-          ) : null}
-          {groupedSearchSummary ? (
-            <div className="rounded-[24px] border border-line bg-panel/70 p-5 text-sm shadow-panel" data-testid="search-grouped-summary">
+        {embeddedArtifactType ? (
+          <section className="min-w-0 space-y-4" data-testid="embedded-artifact-view">
+            <ArtifactExplorer embedded={{ artifactType: embeddedArtifactType, query: state.q, searchMode: state.search_mode }} />
+          </section>
+        ) : (
+          <section className="min-w-0 space-y-4">
+            <div className="rounded-[24px] border border-line bg-panel/70 p-5 shadow-panel">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Grouped summary</p>
-                  <p className="mt-1 text-muted">{response?.total ?? results.length} results found. Use these groups to narrow broad terms without leaving Search.</p>
+                  <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Workspace</p>
+                  <p className="mt-1 text-sm text-muted">
+                    {searchQuery.isLoading && !contextResponse
+                      ? "Searching…"
+                      : results.length
+                        ? `${(response?.total ?? results.length).toLocaleString()} matches`
+                        : `${(response?.total ?? 0).toLocaleString()} matches`}
+                  </p>
                 </div>
-                <button type="button" onClick={() => setFacetsOpen(true)} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-muted">Open facets</button>
-              </div>
-              <div className="mt-4 grid gap-3 md:grid-cols-3">
-                {[
-                  ["Host", groupedSearchSummary.hosts],
-                  ["Artifact", groupedSearchSummary.artifacts],
-                  ["Source file", groupedSearchSummary.sourceFiles],
-                ].map(([label, values]) => (
-                  <div key={String(label)} className="rounded-2xl border border-line bg-abyss/60 p-3">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{String(label)}</p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {(values as Array<{ key: string; count: number }>).length ? (values as Array<{ key: string; count: number }>).map((item) => (
-                        <span key={`${label}-${item.key}`} className="rounded-full border border-line bg-panel/50 px-2 py-1 text-xs text-muted">{item.key} · {item.count}</span>
-                      )) : <span className="text-xs text-muted">No grouping value</span>}
-                    </div>
+                <div className="flex items-center gap-3">
+                  <label className="text-xs text-muted">
+                    Density
+                    <select aria-label="Density" value={density} onChange={(event) => setDensity(event.target.value as TableDensity)} className="ml-2 rounded-xl border border-line bg-abyss/80 px-3 py-2 text-xs">
+                      <option value="compact">Compact</option>
+                      <option value="comfortable">Comfortable</option>
+                      <option value="expanded">Expanded</option>
+                    </select>
+                  </label>
+                  <div className="flex gap-2">
+                    {searchTabs.map((item) => (
+                      <button key={item.id} type="button" onClick={() => updateParams({ tab: item.id })} className={`rounded-full px-3 py-1.5 text-xs ${state.tab === item.id ? "bg-accent text-abyss" : "border border-line text-muted"}`}>
+                        {item.label}
+                      </button>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {checkedResultIds.length ? (
-            <div data-testid="bulk-actions-bar" className="flex flex-wrap items-center gap-2 rounded-2xl border border-accent/40 bg-accent/10 p-4 text-sm">
-              <span className="font-mono text-xs uppercase tracking-[0.14em] text-accent">{checkedResultIds.length} selected</span>
-              <button type="button" disabled={bulkMarking} onClick={() => setBulkFindingOpen(true)} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
-                Create finding
-              </button>
-              <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("suspicious")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
-                Mark suspicious
-              </button>
-              <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("important")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
-                Mark important
-              </button>
-              <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("reviewed")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
-                Mark reviewed
-              </button>
-              <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("false_positive")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
-                False positive
-              </button>
-              <button type="button" onClick={() => setCheckedResultIds([])} className="ml-auto rounded-full border border-line px-3 py-1.5 text-xs text-muted hover:bg-white/5">
-                Clear selection
-              </button>
-            </div>
-          ) : null}
-
-          {!searchQuery.isError && results.length ? (
-            <>
-              {state.tab === "results" ? (
-                <SearchTable results={enrichedResults} columns={genericResultColumns} selectedId={selectedId} onSelect={handleSelect} actionBuilder={buildActions} pivotRenderer={renderPivotValue} testId="results-table" density={density} sort={state.sort} onSortChange={updateBackendSort} checkedIds={checkedResultIds} onToggleChecked={toggleChecked} onToggleAllChecked={toggleAllChecked} />
-              ) : null}
-
-              {state.tab === "findings" ? (
-                <SearchTable results={findingResults} columns={genericResultColumns} selectedId={selectedId} onSelect={handleSelect} actionBuilder={buildActions} pivotRenderer={renderPivotValue} testId="findings-table" density={density} sort={state.sort} onSortChange={updateBackendSort} checkedIds={checkedResultIds} onToggleChecked={toggleChecked} onToggleAllChecked={toggleAllChecked} />
-              ) : null}
-
-              {state.tab === "artifact_views" ? (
-                <div className="space-y-3">
-                <div className="min-w-0 rounded-[24px] border border-line bg-panel/70 p-4 shadow-panel">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Artifact view</p>
-                      <label className="flex items-center gap-2 text-xs text-muted">
-                        View
-                        <select
-                          aria-label="Artifact view mode"
-                          value={manualArtifactView}
-                          onChange={(event) => setManualArtifactView(event.target.value as ArtifactViewMode | "auto")}
-                          className="rounded-xl border border-line bg-abyss/80 px-2 py-1 text-xs text-ink"
-                        >
-                          <option value="auto">Auto</option>
-                          <option value="process">Process</option>
-                          <option value="dns">DNS</option>
-                          <option value="downloads">Downloads</option>
-                          <option value="defender">Defender</option>
-                          <option value="persistence">Persistence</option>
-                          <option value="files">Files</option>
-                          <option value="cloud_usb">Cloud / USB</option>
-                          <option value="generic">Generic</option>
-                        </select>
-                      </label>
-                    </div>
-                    <p className="mt-2 text-sm text-muted">Using <span className="font-medium text-slate-200">{activeView}</span> columns for the current result set.{manualArtifactView !== "auto" ? " (pinned manually)" : ""}</p>
-                  </div>
-                  <SearchTable results={eventResults} columns={artifactColumns} selectedId={selectedId} onSelect={handleSelect} actionBuilder={buildActions} pivotRenderer={renderPivotValue} testId="artifact-view-table" density={density} sort={state.sort} onSortChange={updateBackendSort} checkedIds={checkedResultIds} onToggleChecked={toggleChecked} onToggleAllChecked={toggleAllChecked} />
+                  <label
+                    className="flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-xs text-muted"
+                    title="Hides process starts of core system processes (svchost.exe, services.exe, systemd daemons...) only when the image path and the parent are the expected ones. A masquerading process stays visible."
+                  >
+                    <input
+                      type="checkbox"
+                      checked={state.hide_routine === "true"}
+                      onChange={(event) => updateParams({ hide_routine: event.target.checked ? "true" : null })}
+                    />
+                    Hide routine system activity
+                  </label>
+                  {state.tab === "timeline" ? (
+                    <label className="flex items-center gap-2 rounded-full border border-line px-3 py-1.5 text-xs text-muted">
+                      <input
+                        type="checkbox"
+                        checked={state.include_filesystem_timeline === "true"}
+                        onChange={(event) => updateParams({ include_filesystem_timeline: event.target.checked ? "true" : null, tab: "timeline" })}
+                      />
+                      Include filesystem/MFT events
+                    </label>
+                  ) : null}
                 </div>
-              ) : null}
+              </div>
+              <div className="mt-4">{renderPaginationControls("top")}</div>
+            </div>
 
-              {state.tab === "timeline" ? (
-                <div data-testid="timeline-view" className="rounded-[28px] border border-line bg-panel/70 p-5 shadow-panel">
-                  <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Search Timeline</p>
-                  <p className="mt-2 text-sm text-muted">Explore matching Search results over time. This is a filtered event view, not the curated Incident Timeline.</p>
-                  <div className="mt-4 space-y-4">
-                    {results
-                      .slice()
-                      .sort((left, right) => asString(left.timestamp).localeCompare(asString(right.timestamp)))
-                      .map((result) => {
-                        const summary = summarizeResult(result);
-                        const marking = getResultMarking(result);
-                        const cardTone =
-                          result.severity === "critical"
-                            ? "border-l-4 !border-l-danger bg-danger/25"
-                            : result.severity === "high" || (result.risk_score ?? 0) >= 70 || marking?.status === "suspicious"
-                              ? "border-l-4 !border-l-warning bg-warning/20"
-                              : marking?.status === "important"
-                                ? "border-l-4 !border-l-amber bg-amber/25"
-                                : result.kind === "finding" || marking?.status === "reviewed"
-                                  ? "border-l-4 !border-l-emerald-400 bg-emerald-400/20"
-                                  : "border-l-4 !border-l-transparent bg-abyss/50";
-                        return (
-                          <button key={`${result.kind}-${result.id}`} type="button" onClick={() => handleSelect(result)} className={`flex w-full items-start gap-4 rounded-2xl border border-line ${cardTone} p-4 text-left hover:bg-white/5`}>
-                            <div className="w-40 shrink-0 text-xs text-muted">{formatTimestamp(result.timestamp, effectiveTimezone)}</div>
-                            <div className="mt-1 h-3 w-3 shrink-0 rounded-full bg-accent" />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap gap-2">
-                                <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge>
-                                <ResultBadge tone={result.kind === "finding" ? "success" : "default"}>{result.kind}</ResultBadge>
-                                <ResultBadge tone="muted">{applyCellFallbacks(result.artifact_type)}</ResultBadge>
-                                <MarkingBadge marking={getResultMarking(result)} />
+            {searchQuery.isLoading && !response ? <div className="rounded-[24px] border border-line bg-panel/70 p-6 text-sm text-muted shadow-panel">Loading investigation results…</div> : null}
+            {searchQuery.isError && !parsedSearchError?.inline ? <div className="rounded-[24px] border border-danger/40 bg-danger/10 p-6 text-sm text-danger shadow-panel">{parsedSearchError?.message ?? (searchQuery.error as Error).message}</div> : null}
+            {!searchQuery.isLoading && !searchQuery.isError && hasFalseEmptyPage ? (
+              <div className="rounded-[24px] border border-warning/40 bg-warning/10 p-6 text-sm text-warning shadow-panel">
+                <p className="font-medium text-warning">Pagination returned an empty page</p>
+                <p className="mt-2">There are {response?.total ?? 0} matching results, but page {currentPage} returned none. Go back one page or narrow the query.</p>
+              </div>
+            ) : null}
+            {!searchQuery.isLoading && !searchQuery.isError && !results.length && !hasFalseEmptyPage ? (
+              <EmptyState
+                className="shadow-panel"
+                testId="search-empty-state"
+                title={activeFilterChips.length ? "No events match the current query and filters" : "Search indexed evidence"}
+                description={
+                  activeFilterChips.length
+                    ? "This can happen when the query is too specific, a filter excludes the host/evidence that has the data, or the matching evidence hasn't been indexed yet."
+                    : "Enter a quick filter, a full path, domain, IOC or process name, or apply a filter from the panel above. Results come from evidence that has already been indexed for this case."
+                }
+                action={
+                  activeFilterChips.length ? (
+                    <button type="button" onClick={resetFilters} className="rounded-2xl border border-line bg-abyss/80 px-4 py-2 text-sm text-muted hover:border-accent/40 hover:text-accent">
+                      Clear query and filters
+                    </button>
+                  ) : undefined
+                }
+              />
+            ) : null}
+            {groupedSearchSummary ? (
+              <div className="rounded-[24px] border border-line bg-panel/70 p-5 text-sm shadow-panel" data-testid="search-grouped-summary">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent">Grouped summary</p>
+                    <p className="mt-1 text-muted">{response?.total ?? results.length} results found. Use these groups to narrow broad terms without leaving Search.</p>
+                  </div>
+                  <button type="button" onClick={() => setFacetsOpen(true)} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-muted">Open facets</button>
+                </div>
+                <div className="mt-4 grid gap-3 md:grid-cols-3">
+                  {[
+                    ["Host", groupedSearchSummary.hosts],
+                    ["Artifact", groupedSearchSummary.artifacts],
+                    ["Source file", groupedSearchSummary.sourceFiles],
+                  ].map(([label, values]) => (
+                    <div key={String(label)} className="rounded-2xl border border-line bg-abyss/60 p-3">
+                      <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">{String(label)}</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        {(values as Array<{ key: string; count: number }>).length ? (values as Array<{ key: string; count: number }>).map((item) => (
+                          <span key={`${label}-${item.key}`} className="rounded-full border border-line bg-panel/50 px-2 py-1 text-xs text-muted">{item.key} · {item.count}</span>
+                        )) : <span className="text-xs text-muted">No grouping value</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            {checkedResultIds.length ? (
+              <div data-testid="bulk-actions-bar" className="flex flex-wrap items-center gap-2 rounded-2xl border border-accent/40 bg-accent/10 p-4 text-sm">
+                <span className="font-mono text-xs uppercase tracking-[0.14em] text-accent">{checkedResultIds.length} selected</span>
+                <button type="button" disabled={bulkMarking} onClick={() => setBulkFindingOpen(true)} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
+                  Create finding
+                </button>
+                <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("suspicious")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
+                  Mark suspicious
+                </button>
+                <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("important")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
+                  Mark important
+                </button>
+                <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("reviewed")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
+                  Mark reviewed
+                </button>
+                <button type="button" disabled={bulkMarking} onClick={() => bulkMarkChecked("false_positive")} className="rounded-full border border-line bg-abyss/80 px-3 py-1.5 text-xs text-ink hover:bg-white/5 disabled:opacity-50">
+                  False positive
+                </button>
+                <button type="button" onClick={() => setCheckedResultIds([])} className="ml-auto rounded-full border border-line px-3 py-1.5 text-xs text-muted hover:bg-white/5">
+                  Clear selection
+                </button>
+              </div>
+            ) : null}
+
+            {!searchQuery.isError && results.length ? (
+              <>
+                {state.tab === "results" && typedView?.kind === "table" ? (
+                  <div data-testid="typed-results-table">
+                  <EventTable
+                    items={typedItems}
+                    view={typedView.view}
+                    sortBy={eventTableSort.field}
+                    sortOrder={eventTableSort.order}
+                    onSortChange={handleEventTableSort}
+                    selectedIds={checkedResultIds}
+                    onToggleSelect={toggleChecked}
+                    onOpenDetails={(item) => {
+                      const match = enrichedResults.find((result) => result.id === String(item.id ?? ""));
+                      if (match) handleSelect(match);
+                    }}
+                    onCreateFinding={(item) => {
+                      const match = enrichedResults.find((result) => result.id === String(item.id ?? ""));
+                      if (match) buildActions(match).find((action) => action.label === "Create finding from this")?.onClick();
+                    }}
+                    onAroundEvent={(item, windowMs) => {
+                      const match = enrichedResults.find((result) => result.id === String(item.id ?? ""));
+                      if (match) void handleAroundEvent(match, windowMs);
+                    }}
+                    onFilterField={(field, value) => handleEventTableFilter(field, value, false)}
+                    onExcludeField={(field, value) => handleEventTableFilter(field, value, true)}
+                  />
+                  </div>
+                ) : null}
+                {state.tab === "results" && !typedView ? (
+                  <SearchTable results={enrichedResults} columns={genericResultColumns} selectedId={selectedId} onSelect={handleSelect} actionBuilder={buildActions} pivotRenderer={renderPivotValue} testId="results-table" density={density} sort={state.sort} onSortChange={updateBackendSort} checkedIds={checkedResultIds} onToggleChecked={toggleChecked} onToggleAllChecked={toggleAllChecked} />
+                ) : null}
+
+                {state.tab === "findings" ? (
+                  <SearchTable results={findingResults} columns={genericResultColumns} selectedId={selectedId} onSelect={handleSelect} actionBuilder={buildActions} pivotRenderer={renderPivotValue} testId="findings-table" density={density} sort={state.sort} onSortChange={updateBackendSort} checkedIds={checkedResultIds} onToggleChecked={toggleChecked} onToggleAllChecked={toggleAllChecked} />
+                ) : null}
+
+                {state.tab === "timeline" ? (
+                  <div data-testid="timeline-view" className="rounded-[28px] border border-line bg-panel/70 p-5 shadow-panel">
+                    <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">Search Timeline</p>
+                    <p className="mt-2 text-sm text-muted">Explore matching Search results over time. This is a filtered event view, not the curated Incident Timeline.</p>
+                    <div className="mt-4 space-y-4">
+                      {results
+                        .slice()
+                        .sort((left, right) => asString(left.timestamp).localeCompare(asString(right.timestamp)))
+                        .map((result) => {
+                          const summary = summarizeResult(result);
+                          const marking = getResultMarking(result);
+                          const cardTone =
+                            result.severity === "critical"
+                              ? "border-l-4 !border-l-danger bg-danger/25"
+                              : result.severity === "high" || (result.risk_score ?? 0) >= 70 || marking?.status === "suspicious"
+                                ? "border-l-4 !border-l-warning bg-warning/20"
+                                : marking?.status === "important"
+                                  ? "border-l-4 !border-l-amber bg-amber/25"
+                                  : result.kind === "finding" || marking?.status === "reviewed"
+                                    ? "border-l-4 !border-l-emerald-400 bg-emerald-400/20"
+                                    : "border-l-4 !border-l-transparent bg-abyss/50";
+                          return (
+                            <button key={`${result.kind}-${result.id}`} type="button" onClick={() => handleSelect(result)} className={`flex w-full items-start gap-4 rounded-2xl border border-line ${cardTone} p-4 text-left hover:bg-white/5`}>
+                              <div className="w-40 shrink-0 text-xs text-muted">{formatTimestamp(result.timestamp, effectiveTimezone)}</div>
+                              <div className="mt-1 h-3 w-3 shrink-0 rounded-full bg-accent" />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap gap-2">
+                                  <ResultBadge tone={riskTone(result.risk_score)}>{String(result.risk_score ?? 0)}</ResultBadge>
+                                  <ResultBadge tone={result.kind === "finding" ? "success" : "default"}>{result.kind}</ResultBadge>
+                                  <ResultBadge tone="muted">{applyCellFallbacks(result.artifact_type)}</ResultBadge>
+                                  <MarkingBadge marking={getResultMarking(result)} />
+                                </div>
+                                <div className="mt-2 font-medium text-slate-100">{result.title}</div>
+                                <div className="mt-1 truncate text-sm text-muted" title={summary.compactMessage}>{summary.compactMessage}</div>
                               </div>
-                              <div className="mt-2 font-medium text-slate-100">{result.title}</div>
-                              <div className="mt-1 truncate text-sm text-muted" title={summary.compactMessage}>{summary.compactMessage}</div>
-                            </div>
-                          </button>
-                        );
-                      })}
+                            </button>
+                          );
+                        })}
+                    </div>
                   </div>
-                </div>
-              ) : null}
+                ) : null}
 
-              {renderPaginationControls("bottom")}
-            </>
-          ) : null}
-        </section>
+                {renderPaginationControls("bottom")}
+              </>
+            ) : null}
+          </section>
+        )}
 
       </div>
 
