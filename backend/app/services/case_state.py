@@ -91,8 +91,13 @@ def build_case_next_actions(
     demo_metadata_enabled: bool = False,
     first_evidence_id: str | None = None,
     defender_docs_count: int = 0,
+    platforms: set[str] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
+    """``platforms`` are the case's evidence platforms; None when unknown (every action is offered).
+    A suggestion that only makes sense on one platform (a PowerShell search) is left out of a case
+    without it, and nothing is listed as unavailable merely because the case lacks a platform."""
     state = str(state_payload.get("state") or "empty_case")
+    windows_like = platforms is None or bool({"windows", "memory", "mixed", "unknown"} & platforms)
     upload_href = f"/cases/{case_id}/evidence"
     evidence_href = f"/evidences/{first_evidence_id}" if first_evidence_id else upload_href
     primary: list[dict[str, Any]] = []
@@ -108,7 +113,6 @@ def build_case_next_actions(
             [
                 _action("search_suspicious_commands", "Search suspicious commands", f"/cases/{case_id}/search?q=powershell%20-ep%20bypass", enabled=False, reason="Add and index evidence before searching."),
                 _action("review_command_history", "Review Command History", capability_route("linux.execution.command_history", case_id), enabled=False, reason="Command History will appear after command-capable artifacts are indexed."),
-                _action("review_defender", "Review Defender detections", f"/cases/{case_id}/artifacts?artifact_type=defender", enabled=False, reason="No Defender artifacts indexed in this case."),
                 _action("generate_report", "Generate Report", f"/cases/{case_id}/reports", enabled=False, reason="Create findings or timeline items before generating a useful report."),
             ]
         )
@@ -145,7 +149,7 @@ def build_case_next_actions(
         )
         if int(state_payload.get("official_timeline_count") or 0) > 0:
             primary.append(_action("export_timeline", "Export timeline", f"/cases/{case_id}/incident-timeline", priority="primary"))
-        secondary.extend(_ready_investigation_actions(case_id, upload_href, defender_docs_count=defender_docs_count, include_report=False))
+        secondary.extend(_ready_investigation_actions(case_id, upload_href, defender_docs_count=defender_docs_count, include_report=False, windows_like=windows_like))
     elif state == "investigation_in_progress":
         primary.extend(
             [
@@ -154,13 +158,11 @@ def build_case_next_actions(
                 _action("generate_report", "Generate Report", f"/cases/{case_id}/reports", priority="primary"),
             ]
         )
-        secondary.extend(_ready_investigation_actions(case_id, upload_href, defender_docs_count=defender_docs_count, include_report=False))
+        secondary.extend(_ready_investigation_actions(case_id, upload_href, defender_docs_count=defender_docs_count, include_report=False, windows_like=windows_like))
     else:
-        primary.extend(_ready_investigation_actions(case_id, upload_href, defender_docs_count=defender_docs_count, include_add_evidence=False, include_report=False))
+        primary.extend(_ready_investigation_actions(case_id, upload_href, defender_docs_count=defender_docs_count, include_add_evidence=False, include_report=False, windows_like=windows_like))
         secondary.append(_action("add_more_evidence", "Add more evidence", upload_href))
         unavailable.append(_action("generate_report", "Generate Report", f"/cases/{case_id}/reports", enabled=False, reason="Create findings or timeline items before generating a useful report."))
-        if defender_docs_count <= 0:
-            unavailable.append(_action("review_defender", "Review Defender detections", f"/cases/{case_id}/artifacts?artifact_type=defender", enabled=False, reason="No Defender artifacts indexed in this case."))
 
     if state not in {"empty_case", "evidence_uploaded_not_indexed", "indexing_in_progress"} and not any(item["id"] in {"add_evidence", "add_more_evidence"} for item in [*primary, *secondary]):
         secondary.insert(0, _action("add_more_evidence", "Add more evidence", upload_href))
@@ -175,9 +177,10 @@ def _ready_investigation_actions(
     defender_docs_count: int = 0,
     include_add_evidence: bool = True,
     include_report: bool = True,
+    windows_like: bool = True,
 ) -> list[dict[str, Any]]:
     actions = [
-        _action("search_suspicious_commands", "Search suspicious commands", f"/cases/{case_id}/search?q=powershell%20-ep%20bypass", priority="primary"),
+        *([_action("search_suspicious_commands", "Search suspicious commands", f"/cases/{case_id}/search?q=powershell%20-ep%20bypass", priority="primary")] if windows_like else []),
         _action("review_command_history", "Review Command History", capability_route("linux.execution.command_history", case_id), priority="primary"),
         _action("review_artifacts", "Review Artifacts", f"/cases/{case_id}/artifacts", priority="primary"),
         _action("review_startup_persistence", "Review Startup & Persistence", f"/cases/{case_id}/artifacts?artifact_type=startup_persistence&suspicious_only=true", priority="primary"),

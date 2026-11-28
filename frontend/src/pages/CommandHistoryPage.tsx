@@ -252,7 +252,7 @@ export default function CommandHistoryPage() {
           <p className="font-mono text-xs uppercase tracking-[0.16em] text-accent">Case workspace</p>
           <h1 className="mt-1 text-2xl font-semibold text-ink">Command History</h1>
           <p className="mt-1 max-w-3xl text-sm text-muted">
-            Consolidated command execution from Sysmon, Security 4688, PowerShell logs, scheduled tasks, transcripts and console history when present.
+            Every command the case's evidence holds, in one list: shell histories, process creation and PowerShell events, console history and command lines recovered from memory.
           </p>
         </div>
         <Link to={`/cases/${caseId}/search`} className="rounded-2xl border border-line px-4 py-3 text-sm text-ink hover:bg-white/5">

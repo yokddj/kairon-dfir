@@ -122,7 +122,7 @@ describe("CaseOverviewPage", () => {
     expect(screen.getByRole("link", { name: /Generate Report/i })).toBeInTheDocument();
     expect(screen.queryByText(/Open Analyst Playbook/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Open Source Traceability/i)).not.toBeInTheDocument();
-    expect(await screen.findByText(/Official: 1 · Candidates: 1 · Needs review: 1/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("case-overview-stats")).toHaveTextContent("1 official · 1 to review");
   });
 
   it("empty case shows Add evidence primary and disables search actions", async () => {

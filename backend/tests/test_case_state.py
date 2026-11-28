@@ -126,3 +126,14 @@ def test_next_actions_report_ready_include_generate_report() -> None:
     actions = build_case_next_actions("case-1", state)
 
     assert any(item["id"] == "generate_report" and item["enabled"] is True for item in actions["primary"])
+
+
+def test_next_actions_follow_the_case_platforms() -> None:
+    state = derive_case_investigation_state(evidence_count=1, indexed_docs=20)
+    mac = build_case_next_actions("case-1", state, platforms={"macos"})
+    ids = [item["id"] for group in mac.values() for item in group]
+    assert "search_suspicious_commands" not in ids
+    assert "review_defender" not in ids
+    assert "review_command_history" in ids
+    windows = build_case_next_actions("case-1", state, platforms={"windows"})
+    assert "search_suspicious_commands" in [item["id"] for item in windows["primary"]]
