@@ -2890,10 +2890,22 @@ export type CaseHostCoverageResponse = {
   warnings: string[];
 };
 
+/** Hosts that are probably the same machine, for the analyst to merge or keep apart. */
+export type CaseHostCandidate = {
+  key?: string;
+  candidate_type: "evidence_hostname_mismatch" | "evidence_names_other_host" | "short_hostname_match" | string;
+  reason?: string;
+  reported_name?: string;
+  evidence?: { id: string; name: string };
+  shared_short_names?: string[];
+  hosts: Array<{ id: string; display_name: string; aliases?: string[]; names?: string[] }>;
+  confidence?: string;
+};
+
 export type CaseHostsResponse = {
   case_id: string;
   hosts: CaseContextHostSummary[];
-  host_candidates: Array<Record<string, unknown>>;
+  host_candidates: CaseHostCandidate[];
 };
 
 export type CaseHostDeletionPreview = {
@@ -6608,6 +6620,10 @@ export const api = {
     request<{ case_id: string; host: CaseContextHostSummary; created: boolean }>(`/cases/${caseId}/hosts`, { method: "POST", body: JSON.stringify(payload) }),
   mergeCaseHosts: (caseId: string, payload: { canonical_host_id: string; aliases: string[]; reason?: string | null; analyst?: string | null }) =>
     request<{ case_id: string; host: CaseContextHostSummary }>(`/cases/${caseId}/hosts/merge`, { method: "POST", body: JSON.stringify(payload) }),
+  addCaseHostAliases: (caseId: string, hostId: string, payload: { aliases: string[]; reason?: string | null }) =>
+    request<{ case_id: string; host: CaseContextHostSummary }>(`/cases/${caseId}/hosts/${hostId}/aliases`, { method: "POST", body: JSON.stringify(payload) }),
+  dismissCaseHostCandidate: (caseId: string, payload: { key: string; reason?: string | null }) =>
+    request<{ case_id: string; dismissed: string }>(`/cases/${caseId}/hosts/candidates/dismiss`, { method: "POST", body: JSON.stringify(payload) }),
   renameCaseHost: (caseId: string, hostId: string, payload: { display_name?: string | null; canonical_name?: string | null; reason?: string | null; analyst?: string | null }) =>
     request<{ case_id: string; host: CaseContextHostSummary }>(`/cases/${caseId}/hosts/${hostId}`, { method: "PATCH", body: JSON.stringify(payload) }),
   splitCaseHostAlias: (caseId: string, hostId: string, aliasId: string, params?: { reason?: string; analyst?: string }) => {

@@ -5,6 +5,7 @@ import { Fingerprint, Network as NetworkIcon, Users as UsersIcon } from "lucide-
 
 import { api, type HostFactObservation, type HostNetworkAddress, type HostUserEntry, type HostUserFieldResolution, type HostUserObservation, type ResolvedHostFact, type UnverifiedHostProfile } from "../api/client";
 import EmptyState from "../components/EmptyState";
+import HostIdentityNotice from "../components/HostIdentityNotice";
 import { useActiveCase } from "../context/ActiveCaseContext";
 import { isBrowsableEvidence } from "../lib/browsableEvidence";
 
@@ -809,6 +810,7 @@ export default function HostInformationPage() {
 
   return (
     <div className="space-y-6">
+      <HostIdentityNotice caseId={caseId} mode="banner" />
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>

@@ -730,39 +730,145 @@ def create_manual_case_host(db: Session, case_id: str, host_name: str, *, analys
     return _serialize_case_host(host), True
 
 
+def _host_short_forms(names: list[str]) -> set[str]:
+    """The first label of every name, bare names included: PC01 and pc01.corp.local share pc01."""
+    forms: set[str] = set()
+    for name in names:
+        normalized = normalize_host_alias(name)
+        if not normalized or normalized in INVALID_HOST_VALUES:
+            continue
+        forms.add(_short_host_alias(normalized) or normalized)
+    return forms
+
+
+def _dismissed_candidate_keys(db: Session, case_id: str) -> set[str]:
+    rows = (
+        db.query(CaseHostIdentityAudit.new_value)
+        .filter(CaseHostIdentityAudit.case_id == case_id, CaseHostIdentityAudit.action == "host_candidate_dismissed")
+        .all()
+    )
+    return {str((row[0] or {}).get("key") or "") for row in rows} - {""}
+
+
+def _evidence_reported_hostname(metadata: dict[str, Any]) -> tuple[str | None, list[str]]:
+    """The name the evidence gives itself (collection header, inventory, event logs) and every name it reports."""
+    from app.services.host_attribution import choose_primary_host
+
+    reported = choose_primary_host(
+        collection_candidate=metadata.get("collection_host_candidate"),
+        host_counts=dict(metadata.get("detected_host_counts") or {}),
+    ).get("host")
+    for block in ("uac_collection", "linux_inventory"):
+        reported = reported or str((metadata.get(block) or {}).get("hostname") or "").strip() or None
+    names = [str(item) for item in (metadata.get("detected_hosts") or []) if item]
+    if reported:
+        names.append(str(reported))
+    return (normalize_host_alias(reported) if reported and not is_invalid_host_value(reported) else None), names
+
+
 def build_case_host_candidates(db: Session, case_id: str) -> list[dict[str, Any]]:
+    """Hosts that are probably the same machine, for the analyst to merge or keep apart.
+
+    Two signals, both independent of the operating system: an evidence that names itself
+    differently from the host it was assigned to, and two hosts that share a short name
+    (PC01 and pc01.corp.local). A pair the analyst marked as different is not offered again.
+    """
     hosts = get_case_hosts(db, case_id)
+    dismissed = _dismissed_candidate_keys(db, case_id)
+    by_id = {host["id"]: host for host in hosts}
+    names_of = {host["id"]: [host["canonical_name"], *host.get("all_names", []), *host.get("aliases", [])] for host in hosts}
     candidates: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    paired: set[tuple[str, str]] = set()
+
+    def host_ref(host: dict[str, Any]) -> dict[str, Any]:
+        return {"id": host["id"], "display_name": host["display_name"], "aliases": host.get("aliases", []), "names": host.get("all_names", [])}
+
+    evidences = (
+        db.query(Evidence)
+        .filter(Evidence.case_id == case_id, Evidence.host_id.isnot(None))
+        .order_by(Evidence.created_at.asc())
+        .all()
+    )
+    for evidence in evidences:
+        assigned = by_id.get(str(evidence.host_id))
+        if not assigned:
+            continue
+        reported, reported_names = _evidence_reported_hostname(dict(evidence.metadata_json or {}))
+        if not reported:
+            continue
+        assigned_forms = _host_short_forms(names_of[assigned["id"]])
+        if assigned_forms & _host_short_forms(reported_names):
+            continue
+        other = next((host for host in hosts if host["id"] != assigned["id"] and _host_short_forms(names_of[host["id"]]) & {_short_host_alias(reported) or reported}), None)
+        if other:
+            pair = tuple(sorted((assigned["id"], other["id"])))
+            key = f"pair:{pair[0]}:{pair[1]}"
+            if key in dismissed or pair in paired:
+                continue
+            paired.add(pair)
+            candidates.append({
+                "key": key,
+                "candidate_type": "evidence_names_other_host",
+                "reason": f"{evidence.original_filename} is assigned to {assigned['display_name']} but names itself {reported}, which is the host {other['display_name']}.",
+                "evidence": {"id": evidence.id, "name": evidence.original_filename},
+                "reported_name": reported,
+                "hosts": [host_ref(assigned), host_ref(other)],
+                "confidence": "high",
+            })
+            continue
+        key = f"evidence:{evidence.id}:{reported}"
+        if key in dismissed:
+            continue
+        candidates.append({
+            "key": key,
+            "candidate_type": "evidence_hostname_mismatch",
+            "reason": f"{evidence.original_filename} is assigned to {assigned['display_name']} but names itself {reported}.",
+            "evidence": {"id": evidence.id, "name": evidence.original_filename},
+            "reported_name": reported,
+            "hosts": [host_ref(assigned)],
+            "confidence": "high",
+        })
+
     for index, left in enumerate(hosts):
-        left_names = [left["canonical_name"], *left.get("aliases", [])]
-        left_short = {item for item in (_short_host_alias(name) for name in left_names) if item}
-        left_all = {normalize_host_alias(name) for name in left_names if normalize_host_alias(name)}
+        left_all = {normalize_host_alias(name) for name in names_of[left["id"]] if normalize_host_alias(name)}
+        left_short = _host_short_forms(names_of[left["id"]])
         for right in hosts[index + 1 :]:
-            right_names = [right["canonical_name"], *right.get("aliases", [])]
-            right_short = {item for item in (_short_host_alias(name) for name in right_names) if item}
-            right_all = {normalize_host_alias(name) for name in right_names if normalize_host_alias(name)}
+            right_all = {normalize_host_alias(name) for name in names_of[right["id"]] if normalize_host_alias(name)}
             if left_all & right_all:
                 continue
-            shared_short = sorted(left_short & right_short)
-            if not shared_short:
+            shared_short = sorted(left_short & _host_short_forms(names_of[right["id"]]))
+            pair = tuple(sorted((left["id"], right["id"])))
+            key = f"pair:{pair[0]}:{pair[1]}"
+            if not shared_short or pair in paired or key in dismissed:
                 continue
-            key = tuple(sorted((left["id"], right["id"])))
-            if key in seen:
-                continue
-            seen.add(key)
-            candidates.append(
-                {
-                    "candidate_type": "short_hostname_match",
-                    "shared_short_names": shared_short,
-                    "hosts": [
-                        {"id": left["id"], "display_name": left["display_name"], "aliases": left.get("aliases", [])},
-                        {"id": right["id"], "display_name": right["display_name"], "aliases": right.get("aliases", [])},
-                    ],
-                    "confidence": "medium",
-                }
-            )
+            paired.add(pair)
+            candidates.append({
+                "key": key,
+                "candidate_type": "short_hostname_match",
+                "reason": f"{left['display_name']} and {right['display_name']} share the short name {', '.join(shared_short)}.",
+                "shared_short_names": shared_short,
+                "hosts": [host_ref(left), host_ref(right)],
+                "confidence": "medium",
+            })
     return candidates
+
+
+def dismiss_host_candidate(db: Session, case_id: str, key: str, *, reason: str | None = None, analyst: str | None = None) -> None:
+    """Remember that the analyst judged a candidate as different machines, so it is not offered again."""
+    key = str(key or "").strip()
+    if not key or ":" not in key:
+        raise ValueError("Candidate key is required")
+    _audit_entry(
+        db,
+        case_id=case_id,
+        case_host_id=None,
+        action="host_candidate_dismissed",
+        old_value={},
+        new_value={"key": key},
+        reason=reason,
+        analyst=analyst,
+    )
+    db.commit()
 
 
 def get_host_identity_audit(db: Session, case_id: str) -> list[dict[str, Any]]:
@@ -951,7 +1057,16 @@ def merge_hosts(
         if not normalized:
             continue
         alias_row = alias_rows.get(normalized)
-        if not alias_row or alias_row.case_host_id == host.id:
+        if not alias_row:
+            if normalized in INVALID_HOST_VALUES or len(alias_name.strip()) > 255 or not all(ch.isalnum() or ch in {"-", "_", "."} for ch in alias_name.strip()):
+                raise ValueError(f"Invalid host name: {alias_name}")
+            added = CaseHostAlias(case_host_id=host.id, case_id=case_id, alias=alias_name.strip(), normalized_alias=normalized, source="manual", confidence="manual", is_primary=False)
+            db.add(added)
+            host.aliases.append(added)
+            alias_rows[normalized] = added
+            moved.append({"alias": added.alias, "from_host_id": None, "from_canonical": None, "to_host_id": host.id, "to_canonical": host.canonical_name})
+            continue
+        if alias_row.case_host_id == host.id:
             continue
         previous_host = alias_row.case_host
         moved.append(

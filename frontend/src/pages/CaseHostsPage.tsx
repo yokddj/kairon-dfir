@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api, type CaseContextHostSummary } from "../api/client";
+import HostIdentityNotice from "../components/HostIdentityNotice";
 import { useActiveCase } from "../context/ActiveCaseContext";
 import { evidenceTypeLabel } from "../lib/evidenceDetailFormatting";
 
@@ -113,6 +114,8 @@ export default function CaseHostsPage() {
         <p className="mt-2 max-w-3xl text-sm text-muted">Merge historical or alternate hostnames into one canonical endpoint while preserving the originally observed name in event detail and exports.</p>
       </section>
 
+      <HostIdentityNotice caseId={caseId} mode="full" />
+
       <section className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
         <div className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
           <div className="flex items-center justify-between gap-3">
@@ -221,22 +224,6 @@ export default function CaseHostsPage() {
               Merge selected hosts
             </button>
             {mergeMutation.error instanceof Error ? <p className="mt-3 text-sm text-rose-200">{mergeMutation.error.message}</p> : null}
-          </section>
-
-          <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
-            <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">Candidates</p>
-            <div className="mt-4 space-y-3">
-              {(hostsQuery.data?.host_candidates ?? []).length ? (
-                hostsQuery.data?.host_candidates.map((candidate, index) => (
-                  <div key={index} className="rounded-2xl border border-line bg-abyss/60 p-4 text-sm text-muted">
-                    <p>{String((candidate as { candidate_type?: string }).candidate_type ?? "candidate")}</p>
-                    <pre className="mt-2 overflow-x-auto text-xs text-slate-300">{JSON.stringify(candidate, null, 2)}</pre>
-                  </div>
-                ))
-              ) : (
-                <p className="text-sm text-muted">No unresolved alias candidates right now.</p>
-              )}
-            </div>
           </section>
 
           <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">

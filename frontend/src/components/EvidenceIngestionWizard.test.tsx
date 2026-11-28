@@ -1032,6 +1032,25 @@ describe("EvidenceIngestionWizard", () => {
     expect(cancelEvidenceUploadSessionMock).not.toHaveBeenCalled();
   });
 
+  it("shows the host it will use and starts a new host from the detected name", async () => {
+    renderWizard();
+    await goToFileStep(/Artifact Collection/);
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(["x"], "collection.zip"));
+    await userEvent.click(screen.getByRole("button", { name: "Inspect evidence" }));
+    const summary = await screen.findByTestId("host-summary");
+    expect(summary).toHaveTextContent("Host: web01 (new host)");
+    expect(summary).toHaveTextContent("detected in the evidence as web01");
+
+    await userEvent.click(within(summary).getByRole("button", { name: "Change" }));
+    const panel = await screen.findByTestId("host-assignment-panel");
+    await userEvent.click(within(panel).getByRole("radio", { name: /New host/ }));
+    const input = within(panel).getByRole("textbox", { name: "New host name" });
+    expect(input).toHaveValue("web01");
+    await userEvent.clear(input);
+    await userEvent.type(input, "my-laptop");
+    expect(within(panel).getByTestId("host-name-differs")).toHaveTextContent("The evidence names itself web01");
+  });
+
   it("uses a detected hostname as the host assignment before recommended indexing", async () => {
     promoteEvidenceUploadSessionMock.mockResolvedValue({ id: "evidence-detected", original_filename: "collection.zip" });
     renderWizard();

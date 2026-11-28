@@ -13,6 +13,7 @@ const renameCaseHostMock = vi.fn();
 const splitCaseHostAliasMock = vi.fn();
 const getCaseHostDeletionPreviewMock = vi.fn();
 const deleteCaseHostMock = vi.fn();
+const dismissCaseHostCandidateMock = vi.fn();
 
 vi.mock("../api/client", () => ({
   api: {
@@ -23,6 +24,7 @@ vi.mock("../api/client", () => ({
     splitCaseHostAlias: (...args: unknown[]) => splitCaseHostAliasMock(...args),
     getCaseHostDeletionPreview: (...args: unknown[]) => getCaseHostDeletionPreviewMock(...args),
     deleteCaseHost: (...args: unknown[]) => deleteCaseHostMock(...args),
+    dismissCaseHostCandidate: (...args: unknown[]) => dismissCaseHostCandidateMock(...args),
   },
 }));
 
@@ -49,8 +51,14 @@ const hostsPayload = {
   case_id: "case-1",
   host_candidates: [
     {
+      key: "pair:host-1:host-2",
       candidate_type: "short_hostname_match",
+      reason: "hosta and DESKTOP-OLD01 share the short name hosta.",
       shared_short_names: ["hosta"],
+      hosts: [
+        { id: "host-1", display_name: "hosta", names: ["hosta", "hosta.example.local"] },
+        { id: "host-2", display_name: "DESKTOP-OLD01", names: ["desktop-old01"] },
+      ],
     },
   ],
   hosts: [
@@ -114,7 +122,9 @@ describe("CaseHostsPage", () => {
     renderPage();
     expect(await screen.findByText(/Manage host aliases/i)).toBeInTheDocument();
     expect(await screen.findByLabelText("Select DESKTOP-OLD01")).toBeInTheDocument();
-    expect((await screen.findAllByText(/short_hostname_match/i)).length).toBeGreaterThan(0);
+    const candidate = await screen.findByTestId("host-identity-candidate");
+    expect(candidate).toHaveTextContent("Possibly the same machine");
+    expect(candidate).toHaveTextContent("share the short name hosta");
   });
 
   it("merges selected hosts into the chosen canonical host", async () => {
@@ -169,5 +179,19 @@ describe("CaseHostsPage", () => {
 
     await userEvent.click(deleteButton);
     await waitFor(() => expect(deleteCaseHostMock).toHaveBeenCalledWith("case-1", "host-2", expect.objectContaining({ target_host_id: null })));
+  });
+
+  it("merges a suggested pair under the chosen name, or remembers they are different machines", async () => {
+    getCaseHostsMock.mockResolvedValue(hostsPayload);
+    getCaseHostAuditMock.mockResolvedValue({ case_id: "case-1", items: [] });
+    mergeCaseHostsMock.mockResolvedValue({ case_id: "case-1", host: hostsPayload.hosts[0] });
+    dismissCaseHostCandidateMock.mockResolvedValue({ case_id: "case-1", dismissed: "pair:host-1:host-2" });
+    renderPage();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Merge as hosta" }));
+    await waitFor(() => expect(mergeCaseHostsMock).toHaveBeenCalledWith("case-1", expect.objectContaining({ canonical_host_id: "host-1", aliases: ["desktop-old01"] })));
+
+    await userEvent.click(screen.getByRole("button", { name: "Different machines" }));
+    await waitFor(() => expect(dismissCaseHostCandidateMock).toHaveBeenCalledWith("case-1", expect.objectContaining({ key: "pair:host-1:host-2" })));
   });
 });
