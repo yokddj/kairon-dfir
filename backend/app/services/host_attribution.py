@@ -170,6 +170,40 @@ def choose_primary_host(
     }
 
 
+def aggregate_observed_hosts_by_evidence(case_id: str, *, size: int = 5) -> dict[str, dict[str, int]]:
+    """For each evidence, the host names its own records carry (observed_host.name), busiest first."""
+    try:
+        client = get_opensearch_client()
+        index = get_events_index(case_id)
+        if not index_exists(client, index) or not is_index_queryable(client, index):
+            return {}
+        field = resolve_aggregatable_field(client, index, "observed_host.name")
+        evidence_field = resolve_aggregatable_field(client, index, "evidence_id")
+        if not field or not evidence_field:
+            return {}
+        response = client.search(
+            index=index,
+            body={
+                "size": 0,
+                "query": {"bool": {"filter": [{"term": {"case_id": case_id}}]}},
+                "aggs": {"evidences": {"terms": {"field": evidence_field, "size": 500}, "aggs": {"hosts": {"terms": {"field": field, "size": size}}}}},
+            },
+            params={"ignore_unavailable": "true"},
+        )
+        output: dict[str, dict[str, int]] = {}
+        for bucket in (((response.get("aggregations") or {}).get("evidences") or {}).get("buckets") or []):
+            names = {
+                str(host.get("key") or ""): int(host.get("doc_count") or 0)
+                for host in ((bucket.get("hosts") or {}).get("buckets") or [])
+                if str(host.get("key") or "").strip()
+            }
+            if names:
+                output[str(bucket.get("key"))] = names
+        return output
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def aggregate_host_counts(case_id: str, *, evidence_id: str | None = None, size: int = 25) -> dict[str, int]:
     try:
         client = get_opensearch_client()
