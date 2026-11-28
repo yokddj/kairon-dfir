@@ -28,8 +28,10 @@ export function memoryEvidenceRoute(caseId: string, evidenceId: string, tab = "o
 }
 
 /** Where a click on an evidence leads: memory goes straight to its analysis, the rest to its evidence page. */
-export function evidenceRoute(evidence: { id: string; case_id: string; evidence_type?: string | null; effective_platform?: string | null }) {
-  const memory = String(evidence.evidence_type || "").toLowerCase().includes("memory") || evidence.effective_platform === "memory";
+// Decided by the evidence type alone: a platform guess of "memory" on an
+// unclassified archive must not send it to a memory analysis it never had.
+export function evidenceRoute(evidence: { id: string; case_id: string; evidence_type?: string | null }) {
+  const memory = String(evidence.evidence_type || "").toLowerCase() === "memory_dump";
   return memory ? memoryEvidenceRoute(evidence.case_id, evidence.id) : `/evidences/${evidence.id}`;
 }
 

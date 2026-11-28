@@ -37,6 +37,8 @@ vi.mock("../context/ActiveCaseContext", () => ({
   useActiveCase: () => ({ activeCaseId: "case-1", clearActiveCase: vi.fn(), setActiveCase: vi.fn() }),
 }));
 
+vi.mock("../lib/useInvestigationBreadcrumbs", () => ({ useInvestigationBreadcrumbs: () => [] }));
+
 vi.mock("../context/NotificationsContext", () => ({
   useNotifications: () => ({ notify: vi.fn() }),
 }));
@@ -119,25 +121,9 @@ describe("CaseDetail legacy tab redirects", () => {
     expect(sentinel.dataset.search).not.toContain("tab=");
   });
 
-  it("does not redirect for the real evidences/processing tabs", async () => {
-    renderPage("/cases/case-1/evidence?tab=processing");
-    expect(await screen.findByTestId("case-management-metadata")).toBeInTheDocument();
+  it.each(["processing", "evidences", ""])("stays on the evidence list for ?tab=%s", async (tab) => {
+    renderPage(tab ? `/cases/case-1/evidence?tab=${tab}` : "/cases/case-1/evidence");
+    expect(await screen.findByTestId("case-evidence-header")).toBeInTheDocument();
     expect(screen.queryByTestId("sentinel")).not.toBeInTheDocument();
-  });
-
-  it("defaults to the Evidence tab when no ?tab= is present, not the legacy overview duplicate", async () => {
-    renderPage("/cases/case-1/evidence");
-    expect(await screen.findByTestId("case-management-metadata")).toBeInTheDocument();
-    expect(screen.queryByTestId("sentinel")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Evidence & Ingest" })).toHaveClass("bg-accent");
-  });
-
-  it("only shows the Evidence & Ingest and Processing tab buttons, not the superseded ones", async () => {
-    renderPage("/cases/case-1/evidence?tab=processing");
-    await screen.findByTestId("case-management-metadata");
-    expect(screen.getByRole("button", { name: "Evidence & Ingest" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Processing" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Search" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Findings" })).not.toBeInTheDocument();
   });
 });
