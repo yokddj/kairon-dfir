@@ -245,6 +245,15 @@ FIELD_SPECS: dict[str, FieldSpec] = {
     "linux.network_mode": FieldSpec("linux.network_mode"),
     "linux.pid_mode": FieldSpec("linux.pid_mode"),
     "linux.k8s_pod": FieldSpec("linux.k8s_pod", leading_wildcard=True),
+    # Windows Error Reporting (Report.wer and the Application log's crash/hang/WER records).
+    "wer.event_type": FieldSpec("wer.event_type"),
+    "wer.app_name": FieldSpec("wer.app_name"),
+    "wer.app_path": FieldSpec("wer.app_path", leading_wildcard=True),
+    "wer.module_name": FieldSpec("wer.module_name"),
+    "wer.module_path": FieldSpec("wer.module_path", leading_wildcard=True),
+    "wer.exception_code": FieldSpec("wer.exception_code"),
+    "wer.loaded_modules": FieldSpec("wer.loaded_modules", leading_wildcard=True),
+    "wer.report_id": FieldSpec("wer.report_id"),
 }
 
 FIELD_ALIASES: dict[str, list[str]] = {
