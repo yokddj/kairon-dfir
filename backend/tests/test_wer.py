@@ -272,3 +272,11 @@ def test_report_types_that_only_mention_crash_are_not_crashes(tmp_path):
     assert doc["event"]["action"] == "wer_report"
     assert "application_crash" not in doc["tags"]
     assert doc["event"]["message"] == "Windows Error Reporting: crashpad_log - contoso_setup.exe"
+
+
+def test_wer_fields_are_searchable():
+    from app.search.query_syntax import analyze_query_syntax
+
+    for query in ("wer.exception_code:c0000005", "wer.module_name:contoso_core.dll", "wer.loaded_modules:*injected.dll"):
+        info = analyze_query_syntax(query, lambda text: {"match": {"search_text": text}})
+        assert info["applied_filters"], query
