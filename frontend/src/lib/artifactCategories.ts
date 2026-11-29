@@ -63,6 +63,21 @@ export const MEMORY_FAMILY_LABELS: Record<string, string> = {
   system: "System info",
 };
 
+// Timelines MemProcFS's forensic scan recovered from a memory image, indexed as memprocfs_<name>.
+const MEMPROCFS_TYPE_LABELS: Record<string, string> = {
+  amcache: "Amcache", eventlog: "Event logs", kernelobject: "Kernel objects", ntfs: "NTFS files",
+  prefetch: "Prefetch", registry: "Registry", task: "Scheduled tasks", web: "Web history",
+  process: "Processes", net: "Network", thread: "Threads", shtask: "Scheduled tasks",
+};
+
+/** "memprocfs_ntfs" reads "MemProcFS: NTFS files"; other values are left to the caller's labels. */
+export function memprocfsTypeLabel(value: string): string | null {
+  if (!value.startsWith("memprocfs_")) return null;
+  const name = value.slice("memprocfs_".length);
+  const label = MEMPROCFS_TYPE_LABELS[name] ?? name.replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
+  return `MemProcFS: ${label}`;
+}
+
 export function isMemoryFamily(value: string): boolean {
   return value in MEMORY_FAMILY_LABELS;
 }
@@ -86,7 +101,7 @@ export const MEMORY_PREFIX = "memory:";
 export function caseArtifactTypes(diskCounts: Record<string, number>, memoryCounts: Record<string, number>, labelFor: (value: string) => string): ArtifactTypeEntry[] {
   const entries: ArtifactTypeEntry[] = Object.entries(diskCounts)
     .filter(([value, count]) => value && count > 0)
-    .map(([value, count]) => ({ value, label: labelFor(value), category: artifactCategory(value), count, memory: value.startsWith("memprocfs_") }));
+    .map(([value, count]) => ({ value, label: memprocfsTypeLabel(value) ?? labelFor(value), category: artifactCategory(value), count, memory: value.startsWith("memprocfs_") }));
   for (const [family, count] of Object.entries(memoryCounts)) {
     if (MEMORY_FAMILY_LABELS[family] && count > 0) entries.push({ value: `${MEMORY_PREFIX}${family}`, label: MEMORY_FAMILY_LABELS[family], category: "memory", count, memory: true });
   }

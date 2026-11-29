@@ -850,6 +850,8 @@ def _filter_builder_clause(case_id: str, condition: dict[str, Any], db: Session 
         if operator == "is":
             return {"bool": {"should": [{"term": {item: value}} for item in fields], "minimum_should_match": 1}}
         return _wildcard_clause(fields, value, starts_with=operator == "starts with")
+    if spec.get("expand") == "artifact_type" and primary_field == "artifact.type":
+        return _artifact_type_clause([value]) or {"terms": {primary_field: [value]}}
     values = _artifact_type_values([value]) if spec.get("expand") == "artifact_type" else [value]
     return {"terms": {primary_field: values}}
 
@@ -883,6 +885,40 @@ def _public_query_params(params: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in params.items() if not str(key).startswith("_")}
 
 
+# RECmd indexes these registry user-activity records as artifact.type "user_activity", told apart by
+# their parser; the native parsers index them under their own type. A subtype therefore matches its
+# own type plus the user_activity records of its parsers -- not every user_activity record (raw
+# "NTUSER.DAT hive observed" notices made UserAssist, and so the Execution category, list them).
+USER_ACTIVITY_SUBTYPE_PARSERS: dict[str, tuple[str, ...]] = {
+    "userassist": ("userassist_registry",),
+    "shellbag": ("shellbags_registry",),
+    "recentdocs": ("recent_docs_registry", "office_recent_docs_registry"),
+    "runmru": ("run_mru_registry",),
+    "opensavemru": ("opensave_mru_registry", "lastvisited_mru_registry"),
+}
+
+
+def _artifact_type_clause(values: list[str] | None) -> dict[str, Any] | None:
+    """The artifact.type filter for these types, user-activity subtypes held to their parsers."""
+    expanded = _artifact_type_values(values)
+    if not expanded:
+        return None
+    subtype_parsers = sorted(
+        {parser for value in expanded if value in USER_ACTIVITY_SUBTYPE_PARSERS for parser in USER_ACTIVITY_SUBTYPE_PARSERS[value]}
+    )
+    if "user_activity" in expanded or not subtype_parsers:
+        return {"terms": {"artifact.type": expanded}}
+    return {
+        "bool": {
+            "should": [
+                {"terms": {"artifact.type": expanded}},
+                {"bool": {"filter": [{"term": {"artifact.type": "user_activity"}}, {"terms": {"artifact.parser": subtype_parsers}}]}},
+            ],
+            "minimum_should_match": 1,
+        }
+    }
+
+
 def _artifact_type_values(values: list[str] | None) -> list[str]:
     expanded: list[str] = []
     for item in values or []:
@@ -902,9 +938,7 @@ def _artifact_type_values(values: list[str] | None) -> list[str]:
         elif text == "cloud_sync":
             expanded.append("cloud")
         elif text == "user_activity":
-            expanded.extend(["shellbag", "userassist", "recentdocs", "runmru", "opensavemru"])
-        elif text in {"shellbag", "userassist", "recentdocs", "runmru", "opensavemru"}:
-            expanded.append("user_activity")
+            expanded.extend(list(USER_ACTIVITY_SUBTYPE_PARSERS))
         elif text == "volatility":
             # Dated Volatility events of memory images (process start/exit, network, ...).
             expanded.extend(("memory_process", "memory_network", "memory_suspicious", "memory_shell"))
@@ -926,7 +960,10 @@ def _build_event_filters(case_id: str, params: dict[str, Any], db: Session | Non
         if param_name == "backend_variant" and any(str(value).strip().lower() == "all" for value in values):
             continue
         if param_name == "artifact_type":
-            values = _artifact_type_values(values)
+            clause = _artifact_type_clause(values)
+            if clause:
+                filters.append(clause)
+            continue
         filters.append({"terms": {field_name: values}})
     if not _dedupe(params.get("backend_variant")) and not _dedupe(params.get("parser_backend")):
         filters.append({"bool": {"must_not": [{"term": {"artifact.backend_variant": "advanced"}}]}})
@@ -1285,7 +1322,10 @@ def _build_event_exclusions(case_id: str, params: dict[str, Any], db: Session | 
         if not values:
             continue
         if param_name == "exclude_artifact_type":
-            values = _artifact_type_values(values)
+            clause = _artifact_type_clause(values)
+            if clause:
+                must_not.append(clause)
+            continue
         must_not.append({"terms": {field_name: values}})
     for param_name, field_name in (
         ("exclude_host", "host.name"),
@@ -1410,8 +1450,13 @@ def _format_event_result(
     platform_row = any(isinstance(source.get(key), dict) for key in ("linux", "macos")) or bool(source.get("wer"))
     linux_message = (source.get("message") or event.get("message")) if platform_row else None
     summary = str(linux_message or source.get("raw_summary") or event.get("message") or title)
+    # Timelines recovered from a memory image (MemProcFS, Volatility) are indexed as events but come
+    # from memory: without this the page labelled them Disk.
+    artifact_type_value = str(artifact.get("type") or "").lower()
+    from_memory = artifact_type_value.startswith(("memprocfs_", "memory_"))
     return {
         "kind": "event",
+        **({"source_category": "Memory"} if from_memory else {}),
         "id": hit.get("_id") or source.get("event_id"),
         "timestamp": source.get("@timestamp"),
         "title": title,
@@ -1465,6 +1510,11 @@ def _match_finding(
     expanded_exclude_host: set[str] | None = None,
 ) -> tuple[bool, int]:
     if "finding" in _artifact_type_values(_dedupe(params.get("exclude_artifact_type"))):
+        return False, 0
+    # A search held to artifact types (a category, one type) is about those records: a finding is
+    # not one of them unless "finding" itself was asked for.
+    requested_types = _artifact_type_values(_dedupe(params.get("artifact_type")))
+    if requested_types and "finding" not in requested_types:
         return False, 0
     if params.get("evidence_id") and finding.evidence_id != params.get("evidence_id"):
         return False, 0

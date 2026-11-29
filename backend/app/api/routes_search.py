@@ -818,8 +818,6 @@ def build_search_query(payload: SearchRequest, timeline: bool = False, db: Sessi
                 expanded.append("autorun")
             elif lowered == "user_activity":
                 expanded.extend(["shellbag", "userassist", "recentdocs", "runmru", "opensavemru"])
-            elif lowered in {"shellbag", "userassist", "recentdocs", "runmru", "opensavemru"}:
-                expanded.append("user_activity")
             elif lowered == "registry_command":
                 expanded.extend(["windows_event", "powershell", "evtx"])
             elif lowered == "registry_event":
@@ -828,7 +826,25 @@ def build_search_query(payload: SearchRequest, timeline: bool = False, db: Sessi
     if payload.case_id:
         filters.append({"term": {"case_id": payload.case_id}})
     if payload.filters.artifact_type:
-        filters.append({"terms": {"artifact.type": _expand_artifact_types(payload.filters.artifact_type)}})
+        from app.services.search_service import USER_ACTIVITY_SUBTYPE_PARSERS
+
+        expanded_types = _expand_artifact_types(payload.filters.artifact_type)
+        # User-activity subtypes also match RECmd's user_activity records of their own parsers only.
+        subtype_parsers = sorted({parser for value in expanded_types for parser in USER_ACTIVITY_SUBTYPE_PARSERS.get(value, ())})
+        if subtype_parsers and "user_activity" not in expanded_types:
+            filters.append(
+                {
+                    "bool": {
+                        "should": [
+                            {"terms": {"artifact.type": expanded_types}},
+                            {"bool": {"filter": [{"term": {"artifact.type": "user_activity"}}, {"terms": {"artifact.parser": subtype_parsers}}]}},
+                        ],
+                        "minimum_should_match": 1,
+                    }
+                }
+            )
+        else:
+            filters.append({"terms": {"artifact.type": expanded_types}})
         if registry_command_requested:
             filters.append(
                 {
