@@ -434,7 +434,9 @@ def _windows_mail_inventory_row(path: Path, source: str) -> tuple[list[dict], di
 
 def parse_email_artifact_file(path: Path, artifact_meta: dict) -> tuple[list[dict], dict]:
     parser_name = str(artifact_meta.get("parser") or "").lower()
-    source_path = str(artifact_meta.get("source_path") or path)
+    # A Velociraptor upload keeps its collection path (uploads/auto/C%3A/Users/...); the Windows
+    # path discovery already derived is the one users and folders are read from.
+    source_path = str(artifact_meta.get("velociraptor_normalized_windows_path") or artifact_meta.get("source_path") or path)
     if parser_name == "email_eml":
         return parse_eml_file(path, source_path=source_path)
     if parser_name == "email_mbox":
