@@ -163,3 +163,18 @@ def test_hx_store_is_detected_and_listed(tmp_path):
     doc = normalize_row("c", "e", "a", rows[0], {"artifact_type": "email", "parser": "email_windows_mail_inventory", "source_path": _HX_SOURCE, "name": "HxStore.hxd"})
     assert doc["event"]["message"] == "Windows Mail store (Hx format, not parsed)"
     assert doc["artifact"]["parser"] == "email_windows_mail_hx"
+
+
+def test_velociraptor_upload_path_gives_the_user(tmp_path):
+    path = tmp_path / "HxStore.hxd"
+    path.write_bytes(b"Nostromoh" + b"\x00" * 100)
+    rows, _ = parse_email_artifact_file(
+        path,
+        {
+            "parser": "email_windows_mail_inventory",
+            "source_path": "uploads/auto/C%3A/Users/analyst01/AppData/Local/Packages/microsoft.windowscommunicationsapps_8wekyb3d8bbwe/LocalState/HxStore.hxd",
+            "velociraptor_normalized_windows_path": _HX_SOURCE,
+        },
+    )
+    assert rows[0]["User"] == "analyst01"
+    assert rows[0]["SourceKind"] == "windows_mail_hx"
