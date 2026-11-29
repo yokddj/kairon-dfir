@@ -324,7 +324,7 @@ If Search seems flooded:
 
 - filter by `artifact_type`.
 - exclude MFT with negative filters.
-- use Artifact Views MFT for pagination/specific columns.
+- choose the MFT type in Search for its own columns and paging.
 
 ## EZ advanced rebuild results look duplicated
 

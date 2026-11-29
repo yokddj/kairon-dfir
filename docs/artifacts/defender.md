@@ -72,7 +72,7 @@ Examples:
 
 If `Rubeus` or `VirTool` returns zero, verify whether those strings exist in the indexed/source data. Zero can be a valid no-data result.
 
-## Artifact View
+## View in Search
 
 The Defender view should show:
 

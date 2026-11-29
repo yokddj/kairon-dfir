@@ -13,41 +13,20 @@ discovery, host assignment, processing queue) through a small set of
 plain-language questions, and only asks what Kairon cannot determine
 automatically.
 
-## The seven steps
+## The steps
 
-0. **Server Health Check** (new — see below) — a read-only readiness probe
-   over Storage, Search, Database, Workers, and the Memory Worker, plus
-   available disk space and the configured upload/extraction limits.
-   Continuing is blocked only if a *critical* dependency (Storage or
-   Database) is down; a non-critical outage (Search, Workers) is shown as a
-   warning but does not block the wizard.
-1. **What are you adding?** — Disk Image, Memory Dump, Artifact Collection,
-   Folder, or Existing Server Path. Each card lists example formats.
-2. **Platform** — Auto Detect (recommended), Windows, Linux, macOS
-   (coming soon), or Unknown/Other. Auto Detect lets the next step's
-   classification decide.
-3. **Host** — Auto Assign, assign an existing case host, or create a new
-   one. Reuses the same host list and creation flow as the rest of the app.
-4. **Choose evidence** — a single upload flow for every supported format.
-   There is no separate "memory upload" vs "evidence upload" choice; the
-   backend already routes memory images through the same endpoint as
-   everything else, keyed off the file extension. As soon as a single file
-   is selected, Kairon starts computing its SHA-256 client-side, in chunks,
-   showing "Calculating SHA-256... NN%" — see
-   [Client-side SHA-256](#client-side-sha-256) below.
-5. **Preflight Inspection** (see
-   [docs/preflight-inspection.md](preflight-inspection.md)).
-6. **Confirmation** — a plain-language summary, gated behind Preflight
-   passing (or an explicit manual override), with an explicit
-   **Start Processing** action. Nothing is processed before this step.
+The wizard asks only what Kairon cannot determine. The kind of evidence (disk image, memory image, collection, folder) and its platform are detected from the files themselves by Preflight Inspection, not chosen up front.
 
-Advanced options (labels, evidence notes) are collapsed by default under
-Step 5.
+1. **Choose evidence**: drop files or a folder, or, under the import options, give an existing server path or pick an object from S3 or Azure Blob (when an administrator enabled them). One upload flow serves every supported format, memory images included. As soon as a single file is selected, Kairon starts computing its SHA-256 client-side, in chunks (see [Client-side SHA-256](#client-side-sha-256) below). The host line always shows where the evidence will be filed and what the evidence calls its machine: *Host: X · detected in the evidence as Y*. A new host is pre-filled with the detected name, with a warning if another one is typed.
+2. **Confirmation**: Preflight Inspection runs on the staged copy (see [Preflight inspection](preflight-inspection.md)) and the wizard shows a plain-language summary with one **Start Processing** action. Only failed checks are shown; classification, partitions, pipeline, resource checks and server status are folded under **Technical details**. Processing never starts before this step; a failed check can be overridden explicitly.
+3. **Memory preparation** (memory images only): a read-only summary of the registered image before the wizard opens its memory analysis.
+
+Labels and evidence notes are optional fields of the confirmation step. In the code the steps keep their older numbers (4, 5 and 6).
 
 ## Where the wizard lives
 
 `frontend/src/components/EvidenceIngestionWizard.tsx`, opened from an
-"Add Evidence" button on the Case Detail overview tab
+"Add Evidence" button on the case's Evidence page
 (`frontend/src/pages/CaseDetail.tsx`). The previous detailed upload form
 (`EvidenceUpload.tsx` — Velociraptor candidate selection, EVTX profile
 choice, raw folder discovery) remains available underneath a collapsed
@@ -56,7 +35,7 @@ choice, raw folder discovery) remains available underneath a collapsed
 ## Temporary Upload Session: one upload, not two
 
 Evidence is uploaded to the server **exactly once**. Selecting a file (or
-folder, or server path) at Step 4 creates a `EvidenceUploadSession` —
+folder, or server path) in the first step creates a `EvidenceUploadSession` —
 `POST /api/cases/{case_id}/evidence-uploads` — which stages the bytes in a
 disposable server-side location, computes their SHA-256 once, and runs
 Preflight Inspection against that staged copy. When the analyst confirms

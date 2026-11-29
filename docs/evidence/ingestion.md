@@ -165,7 +165,7 @@ Partial routes currently exist for parsed artifacts such as:
 ### What It Feeds
 
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Timeline`
 - `Semi-automatic Analysis > Executed Programs`
 - `Semi-automatic Analysis > PowerShell` when the executable is `powershell.exe` or `pwsh.exe`

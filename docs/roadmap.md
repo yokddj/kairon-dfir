@@ -9,7 +9,9 @@ Foundational and shared by every capability. Not optional, not capability-specif
 - Case / Evidence / Host substrate — completed. Includes host canonicalization, evidence integrity/custody, and case lifecycle (status, priority, tags, archive/close).
 - Artifact and Platform Registries — completed. Single source of truth for supported platforms and artifact families (`backend/app/core/artifact_registry.py`, `evidence_platforms.py`), mirrored on the frontend (`frontend/src/lib/artifactRegistry.ts`, `platformRegistry.ts`).
 - Generic ingestion pipeline (discovery → parser dispatch → normalization → indexing) — completed.
-- Search / Timeline — completed (Search v2, Timeline v2, Search UI v2, guardrails against noisy/expensive queries).
+- Search / Timeline — completed (Search v2, Timeline v2, guardrails against noisy/expensive queries). Since 2026-11 Search is one page for every artifact type, disk and memory: category cards, one artifact type list with per-type columns (the former Artifact Views page), predefined searches per platform and server-side column sorting (`docs/search-and-investigation/search.md`).
+- Host identity checks — completed (2026-11): evidence that names a different machine than its host, and hosts that look like one machine, raise a notice with merge / alias / different-machines actions (`docs/evidence/host-information.md`).
+- Updates from the UI — completed (2026-11): update check, instance settings and an optional host agent for *Update now* / restart (`docs/operations/updates-and-settings.md`).
 - Findings / Reports — completed (Investigation Findings, Findings UI, Case Report / Investigation Narrative export, real PDF output).
 
 No open items are tracked here directly.
@@ -21,6 +23,7 @@ Expected, standard capabilities of a serious DFIR platform. Installed by default
 ### Windows
 
 - Completed: core Windows parsers, MFT/Filesystem Timeline, Registry Persistence/Autoruns, Process Tree/Execution Graph, Email Artifacts v1, User Activity Registry Artifacts v1, NTFS Deep Artifacts v1, Windows UI/Local DB Artifacts v1, Defender.
+- Experimental (2026-11): Windows Error Reporting — `Report.wer` files parsed natively, and the Application log's crash, hang and WER records (1000/1002/1001) read for program, module and exception (`docs/artifacts/wer.md`). Windows Mail — the Unistore `store.vol` read (messages, recipients, attachments, folders) and the Hx `HxStore.hxd` listed but not parsed; message reading not yet seen on a store with mail (`docs/artifacts/email.md`).
 - Completed: disk image ingestion (RAW `.dd/.img/.raw`, EWF `.E01/.Ex01`, VMDK, VHD/VHDX, QCOW/QCOW2, VDI) with partition discovery, volume inspection, and OS detection, reusing the existing Windows/Linux pipelines. Confirmed by `docs/evidence/disk-image-ingestion.md` and the repository's `disk_images` module.
 
 ### Linux

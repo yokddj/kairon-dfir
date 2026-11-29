@@ -169,6 +169,7 @@ Capabilities are labeled `stable`, `partial`, `experimental`, `planned`, `unsupp
 - [PowerShell artifacts outside EVTX](artifacts/powershell_artifacts.md)
 - [Prefetch / PECmd / Native Prefetch](artifacts/prefetch.md)
 - [Windows Error Reporting (WER)](artifacts/wer.md)
+- [Email artifacts and Windows Mail](artifacts/email.md)
 - [LNK / LECmd / native_lnk](artifacts/lnk.md)
 - [Jump Lists / JLECmd](artifacts/jumplists.md)
 - [Registry / RECmd](artifacts/registry.md)

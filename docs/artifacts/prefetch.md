@@ -98,7 +98,7 @@ This does not imply:
 Today Prefetch mainly feeds:
 
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Investigation Timeline`
 - `Semi-automated Analysis`
 

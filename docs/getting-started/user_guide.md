@@ -13,7 +13,7 @@
    - understandable warnings, if any.
 6. Use `Search` as the main workspace.
 7. Switch to `Timeline` from Search when you need temporal reconstruction.
-8. Use `Artifact Views` for family-specific columns.
+8. Choose an artifact type in Search for family-specific columns.
 9. Open `Command History` for consolidated commands.
 10. Open `Execution Story` from Search or Command History for specific processes.
 11. Mark events/commands as `suspicious` or `important`.
@@ -28,7 +28,7 @@ With a synthetic evidence package, a typical workflow is:
 1. Search for a suspicious command pattern such as `powershell -ep bypass`.
 2. Open the exact command event and review its Execution Story.
 3. Pivot to downloaded files, user activity and filesystem artifacts referenced by the event.
-4. Review Artifact Views for MFT, User Activity, Command History and Defender where available.
+4. Review MFT, User Activity and Defender in Search (by artifact type) and Command History where available.
 5. Mark reviewed events or commands as suspicious or important.
 6. Create a finding and generate a Markdown report.
 
@@ -93,9 +93,9 @@ Timeline is a Search view. It should preserve:
 
 MFT/filesystem records are not included by default to avoid flooding the timeline view. Enable `Include filesystem/MFT events` or filter by `artifact_type=mft` when you want that timeline.
 
-## Artifact Views
+## Artifact types in Search
 
-Artifact Views does not replace Search. Use it to review families with specialized columns:
+Choosing a category card or one type in Search's **Artifact type** list shows that family with its own columns (this replaced the separate Artifact Views page). Families with specialized columns include:
 
 - MFT / Filesystem
 - Defender
@@ -107,7 +107,7 @@ Artifact Views does not replace Search. Use it to review families with specializ
 - LNK / Jumplist
 - Amcache / Shimcache
 
-Each view should indicate backend, coverage, and limitations. Where an advanced backend exists, check whether you are viewing default, advanced, or compare.
+Where an advanced backend exists (EZ Tools re-parse, started from the evidence page), check whether you are viewing default, advanced, or compare. **Predefined searches** next to the query box gives ready-made searches for common questions.
 
 ## Command History
 

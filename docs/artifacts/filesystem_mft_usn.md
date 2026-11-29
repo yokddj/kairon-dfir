@@ -9,7 +9,7 @@
 - MFT summary indexing: stable, capped/high-value selection.
 - MFT full indexing: stable advanced action.
 - Search over MFT: stable.
-- Artifact Views MFT / Filesystem: stable.
+- MFT / Filesystem view in Search: stable.
 - Timeline: opt-in for MFT/filesystem to avoid flooding.
 - USN Journal raw parsing: not stable in this deployment; no active UsnJrnl2Csv backend.
 
@@ -79,7 +79,7 @@ MFT is excluded from default Timeline. Use one of:
 
 - `artifact_type=mft`
 - `include_filesystem_timeline=true`
-- `Open timeline` from MFT Artifact View
+- `Open timeline` from the MFT type in Search
 
 ## Interpretation
 

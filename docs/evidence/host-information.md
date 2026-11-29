@@ -164,3 +164,20 @@ The **Lateral Movement** page lists remote authentications between machines: Win
 - No Windows or memory-evidence Host Facts producer exists yet — hostname, timezone, distribution/OS-version, kernel and architecture are Linux-only today, even though the underlying framework is already platform-agnostic.
 - Windows local *group* membership (e.g. local `Administrators`) is not decoded from the SAM hive yet.
 - Local Accounts and Host Facts are both about the **current, static** state an artifact captures. Neither layer tracks login *sessions* or an "observed identity used this session" concept — that is a possible future extension, not present today.
+
+## Host identity: evidence that names another machine
+
+Every piece of evidence is assigned to a host when it is added. Kairon then checks whether the evidence agrees with that choice, for every platform:
+
+- **Evidence named differently from its host**: the evidence's own statement of its machine (the UAC collection header, the Linux inventory, the collection or EVTX metadata) or, failing that, the host name most of its records carry (at least 60 % and at least 50 records) differs from the assigned host.
+- **Two hosts that look like one machine**: two hosts of the case share a short name, including a bare name and its FQDN (`ws01` and `ws01.corp.example`).
+
+Each case is raised as an amber notice on the host's card in **Manage hosts**, on the case **Overview** and as a banner in **Host Information**. The actions are:
+
+| Action | Effect |
+| --- | --- |
+| **Merge** | The two hosts become one, under the name you choose. |
+| **Add alias** | The other name is kept as an alias of the host (`POST /api/cases/{case_id}/hosts/{host_id}/aliases`). |
+| **Different machines** | The pair is recorded as distinct (audit entry `host_candidate_dismissed`) and not raised again. |
+
+When adding evidence, the upload wizard shows the host it will be filed under and the name detected in the evidence (*Host: X · detected in the evidence as Y*). A new host is pre-filled with the detected name, with a warning if another one is typed.

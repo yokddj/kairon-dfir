@@ -284,5 +284,5 @@ Then validate in the UI:
 
 - open Case Home
 - run Search for a known term from a controlled validation case, if one is loaded
-- open Artifact Views
+- open Search and choose an artifact type
 - preview or export a report

@@ -28,7 +28,7 @@ per-parser status [artifacts/parser-coverage.md](artifacts/parser-coverage.md).
   graph, shell history; results reach Timeline, Search, Command History,
   Persistence, Findings and the report.
 - Host canonicalization, Host Facts and Local Accounts.
-- Search, Timeline, Artifact Views, Source Tables, Command History, Execution
+- Search (with per-type columns), Timeline, Source Tables, Command History, Execution
   Story, Linux Authentication, Investigation Guide.
 - Sigma and YARA detections (analyst-triggered), built-in heuristics,
   correlation findings.

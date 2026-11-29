@@ -1,6 +1,6 @@
 # Memory Operations
 
-Kairon can run without any memory worker. Disk-only analysis, existing ingest, Search, Timeline, Artifact Views, detections, reports, and SIEM workflows remain available when the optional profile is absent. Default deployment remains disk-only.
+Kairon can run without any memory worker. Disk-only analysis, existing ingest, Search, Timeline, detections, reports, and SIEM workflows remain available when the optional profile is absent. Default deployment remains disk-only.
 
 ## Enablement
 

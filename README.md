@@ -42,7 +42,10 @@ Kairon DFIR is intended for trusted labs and controlled, self-hosted deployments
 - Read-only disk image ingestion: RAW, EWF, VMDK, VHD/VHDX, QCOW/QCOW2, VDI. See [docs/evidence/disk-image-ingestion.md](docs/evidence/disk-image-ingestion.md).
 - A growing set of normalized Windows and Linux artifacts feeding Search, Timeline, detections, findings, and reports. See [docs/artifacts/parser-coverage.md](docs/artifacts/parser-coverage.md) for exact status per family.
 - Per-host Host Facts (Linux identity/OS attributes today) and a cross-platform Local Accounts inventory (Linux passwd/shadow/group; Windows SAM accounts corroborated by ProfileList). See [docs/evidence/host-information.md](docs/evidence/host-information.md).
-- Case-scoped Search, Timeline, Command History, Execution Story, Incident Timeline, Findings, and Markdown Reports.
+- Case-scoped Search, Timeline, Command History, Execution Story, Incident Timeline, Findings, and Markdown Reports. Search is one page for every artifact type, disk and memory: category cards, an artifact type list with that type's own columns, predefined searches per platform and server-side sorting. See [docs/search-and-investigation/search.md](docs/search-and-investigation/search.md).
+- Host identity checks: evidence that names a different machine than the host it was filed under, or two hosts that look like one machine, raise a notice to merge, alias or keep apart. See [docs/evidence/host-information.md](docs/evidence/host-information.md).
+- Windows crash and hang reports (`Report.wer` and the Application log's WER records) as execution evidence, and email from EML/MBOX files and Windows Mail's `store.vol`. See [docs/artifacts/wer.md](docs/artifacts/wer.md) and [docs/artifacts/email.md](docs/artifacts/email.md).
+- Update check and instance settings in the web UI, with an optional host agent for *Update now*. See [docs/operations/updates-and-settings.md](docs/operations/updates-and-settings.md).
 - Sigma and YARA detections, analyst-triggered rather than an always-on background scan. See [docs/rules/rules_sigma_yara.md](docs/rules/rules_sigma_yara.md).
 - An optional AI assistant, scoped to the open case, that answers questions with read-only lookups over the same data the analyst can open; it is off until an administrator configures a model provider. See [docs/operations/ai-assistant.md](docs/operations/ai-assistant.md).
 - An optional MCP server so any MCP-compatible client (an IDE, a desktop assistant...) can look at a case read-only with the same tools as the AI assistant. See [docs/operations/mcp-server.md](docs/operations/mcp-server.md).
@@ -111,7 +114,7 @@ Open the URL the setup wizard prints at the end — the first-run wizard creates
 1. **Create a case** — open Kairon DFIR, go to Cases, create a case with a name and timezone.
 2. **Add evidence** — open the case, go to Evidence & Ingest, upload a supported evidence archive or collection.
 3. **Index evidence for investigation** — use recommended indexing for the normal path, or index selected artifact types for a focused parse.
-4. **Capture findings and notes** — create draft notes or confirmed findings from Evidence Detail, Search, Artifact Explorer, or Memory.
+4. **Capture findings and notes** — create draft notes or confirmed findings from Evidence Detail, Search, Timeline, Detections or Memory.
 5. **Triage** — work through Investigation Home, Search (predefined searches per OS), and Command History.
 6. **Build findings** — promote relevant evidence into Findings and add key events to the Incident Timeline.
 7. **Generate a report** — export a Markdown report once evidence and findings exist.

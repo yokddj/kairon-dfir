@@ -98,7 +98,7 @@ the subsystems and processes of forensic value are indexed (`macos_unified_logs`
   `opendirectoryd`, `installer`, `installd`, `system_installd`, `syspolicyd`, `XProtect`,
   `XprotectService`, `MRT`, `kextload`, `kmutil`, `diskarbitrationd`.
 
-Kept entries are split by topic, each its own family, view in Artifact Views (the "macOS
+Kept entries are split by topic, each its own family, view in Search (the "macOS
 Artifacts" panel) and type in Search and the Timeline:
 
 | Family | View | From |
@@ -205,8 +205,8 @@ Timeline; process start times and logins are real events and appear on it.
 
 - **Search and Timeline**, filterable by family (`macos_launchd`, `macos_knowledgec`...) and by
   `macos.*` / `uac.*` fields.
-- **Artifact Views**: a "macOS Artifacts" panel with one button per macOS family present in the
-  case (and the shared Unix families), besides the artifact-type selector.
+- **Search**: each macOS family present in the case (and the shared Unix families) is listed
+  under its category in the artifact-type list, with its own columns when chosen.
 - **macOS workbench** (`/cases/<id>/mac`): Command History, App & Device Usage (KnowledgeC),
   LaunchAgents & LaunchDaemons, Downloads (Quarantine), Recent Items, Privacy Permissions (TCC),
   File System Events (FSEvents, searched on demand), Live Response.

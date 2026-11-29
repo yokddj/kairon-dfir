@@ -9,7 +9,7 @@ This guide is for anyone trying Kairon DFIR for the first time — in a personal
 - Create a case and upload evidence.
 - Use **Index evidence for investigation**.
 - Validate Search with command-like queries and Windows paths.
-- Review Command History, Artifact Views, Defender, User Activity, MOTW, Startup & Persistence and Incident Timeline.
+- Review Command History, Search by artifact type, Defender, User Activity, MOTW, Startup & Persistence and Incident Timeline.
 - Create findings and export Markdown reports.
 - Run Sigma smoke tests with one rule or a small subset.
 

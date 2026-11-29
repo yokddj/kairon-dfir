@@ -70,7 +70,7 @@ code change only reaches queued jobs after the worker container restarts.
    (`services/host_identity.py`, `services/host_resolution.py`).
 4. **Status.** Evidence ends `completed`, `completed_with_warnings` or `failed`;
    `investigation_ready` says whether there is enough indexed data to work with.
-5. **Investigation.** Search, Timeline, Artifact Views, Command History,
+5. **Investigation.** Search (with per-type columns), Timeline, Command History,
    Execution Story and Host Information all read the same events index through
    services such as `search_service.py` and `timeline_service.py`. Diagnose
    search behaviour through these services, not with a raw OpenSearch query:
@@ -107,7 +107,7 @@ that Search and detections never read. See
 | --- | --- |
 | New artifact family | Register it in `core/artifact_registry.py` and `frontend/src/lib/artifactRegistry.ts`; add detection in `ingest/detector.py`, a parser under `ingest/<family>/`, normalization, a fixture and tests; update [parser-coverage.md](../artifacts/parser-coverage.md). |
 | New search field or shortcut | `search/query_syntax.py`, the mapping in `core/opensearch.py` if the field is new. |
-| New Artifact View layout | `frontend/src/lib/eventPresentationProfiles.ts`, `pages/ArtifactExplorer.tsx`. |
+| New per-type column layout in Search | `frontend/src/lib/eventPresentationProfiles.ts`, `components/EventTable.tsx`; category in `frontend/src/lib/artifactCategories.ts`. |
 | New built-in detection | `rules_engine/builtin_catalog.py`; see [rule_authoring.md](../rules/rule_authoring.md). |
 | New report section | `services/report_service.py` (Markdown and PDF renderers). |
 | New memory plugin or profile | `services/memory/catalogue.py` and `analysis_plan.py`; keep the catalogue modal and Run all in sync (contract tests check it). |

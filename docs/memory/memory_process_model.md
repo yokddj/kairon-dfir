@@ -6,7 +6,7 @@ Volatility 3 memory image.
 
 ## Isolation and Scope
 
-Memory process analysis is isolated to Memory Analysis. Results are not added to global Search, Timeline, Artifact Views, Detections, Findings, Reports, SIEM, Persistence, Command History, Execution Stories, or disk process-tree endpoints. Kairon normalizes process rows into `memory_process` documents and parent-child relationships into `memory_process_edge` documents, written only to `dfir-memory-{case_id}`. Command lines are bounded and may be missing; Kairon does not infer executable paths from process names. Future work may add optional analyst-driven correlation between memory and disk evidence, but this remains intentionally out of scope today — see "Why Memory Analysis does not auto-create NormalizedEvents" below.
+Memory process rows live in the memory index and are shown by Memory Analysis; Search (Memory category), the case Timeline, Command History and Persistence also read them, and findings can be created from them (see [Memory analysis](memory_analysis.md)). They do not feed SIEM, Execution Stories or the disk process-tree endpoints. Kairon normalizes process rows into `memory_process` documents and parent-child relationships into `memory_process_edge` documents, written only to `dfir-memory-{case_id}`. Command lines are bounded and may be missing; Kairon does not infer executable paths from process names. Future work may add optional analyst-driven correlation between memory and disk evidence, but this remains intentionally out of scope today — see "Why Memory Analysis does not auto-create NormalizedEvents" below.
 
 ## Why a canonical model is necessary
 
