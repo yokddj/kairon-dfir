@@ -58,6 +58,9 @@ def normalize_email_row(document: dict, row: dict, artifact_meta: dict) -> dict:
     source_user = clean_value(first_nonempty(row, "User"))
     source_host = clean_value(first_nonempty(row, "Computer"))
 
+    if source_kind in {"windows_mail_unistore", "windows_mail_hx"}:
+        # Detected as a Windows Mail store; say what was actually done with it.
+        parser_name = f"email_{source_kind}"
     document["artifact"]["type"] = "email"
     document["artifact"]["parser"] = parser_name
     document["artifact"]["name"] = f"Email - {subject or basename_windows(source_file) or event_type}"
@@ -74,6 +77,8 @@ def normalize_email_row(document: dict, row: dict, artifact_meta: dict) -> dict:
         document["event"]["message"] = f"Email message observed: {subject or message_id or from_address or '-'}"
     elif event_type == "email_temp_attachment_observed":
         document["event"]["message"] = f"Outlook temporary attachment observed: {basename_windows(source_file) or source_file or '-'}"
+    elif event_type == "email_mailbox_observed" and source_kind in {"windows_mail_unistore", "windows_mail_hx"} and mailbox_name:
+        document["event"]["message"] = mailbox_name
     elif event_type == "email_mailbox_observed":
         document["event"]["message"] = f"Email mailbox observed: {basename_windows(source_file) or source_file or '-'}"
     else:

@@ -8,7 +8,7 @@ This document describes current known limitations. It is intentionally explicit 
 - Password-protected archives: ZIP, 7z and RAR are detected and decrypted. Decrypting needs free space for the extracted files twice over, briefly.
 - SRUM: raw `SRUDB.dat` is read natively (SrumECmd cannot run on Linux). Wi-Fi profile names (SSID) are not resolved and pending ESE log records are not replayed. See [artifacts/srum.md](artifacts/srum.md).
 - Shellbags: raw `NTUSER.DAT`/`UsrClass.dat` are parsed with SBECmd. Namespace-only items (known folders such as Downloads, GUID folders) keep their shell path instead of a drive path. See [artifacts/shellbags.md](artifacts/shellbags.md).
-- Outlook/OST/PST and rich email-message parsing are pending. Current email-related analysis is based on filesystem, browser, MFT, MOTW and user-activity evidence that is already indexed.
+- Outlook/OST/PST parsing is pending, and so is the Windows Mail Hx store (`HxStore.hxd`, the Mail app's format from about 2019): both are listed, not read. Windows Mail's older Unistore `store.vol` is read (messages, recipients, attachments, folders), but has only been checked on a real store without mail and on synthetic records. Current email-related analysis is based on filesystem, browser, MFT, MOTW and user-activity evidence that is already indexed.
 - PECmd is available, but raw Prefetch parsing with PECmd is disabled on Linux when Windows decompression support is required. The internal Prefetch backend remains active.
 - EZ Tools for LNK, Jumplist, Amcache and Shimcache are advanced rebuild backends, not default activation for every case.
 

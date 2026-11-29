@@ -391,7 +391,22 @@ def parse_outlook_temp_attachment(path: Path, *, source_path: str | None = None)
 
 
 def parse_windows_mail_inventory(path: Path, *, source_path: str | None = None) -> tuple[list[dict], dict]:
+    from app.ingest.email.windows_mail import is_hx_store_path, is_unistore_db_path, parse_hx_store, parse_unistore_store
+
     source = normalize_windows_path(source_path or str(path)) or str(path)
+    if is_hx_store_path(source):
+        return parse_hx_store(path, source_path=source)
+    if is_unistore_db_path(source):
+        try:
+            return parse_unistore_store(path, source_path=source)
+        except Exception as exc:  # noqa: BLE001 - damaged or locked store: keep it listed
+            rows, audit = _windows_mail_inventory_row(path, source)
+            audit["parser_errors"] = [f"store.vol could not be read: {exc}"]
+            return rows, audit
+    return _windows_mail_inventory_row(path, source)
+
+
+def _windows_mail_inventory_row(path: Path, source: str) -> tuple[list[dict], dict]:
     row = {
         "EventType": "email_client_artifact_observed",
         "FilePath": source,

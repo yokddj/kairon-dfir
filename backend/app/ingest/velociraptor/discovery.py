@@ -916,7 +916,13 @@ def _parse_email_candidate(entry: ContainerEntry, *, container_path: str, contai
     elif is_windows_mail_inventory_path(normalized):
         parser = "email_windows_mail_inventory"
         artifact_type = "email_windows_mail_inventory"
-        reason = "Windows Mail artifact detected. Email Artifacts v1 inventories store metadata only."
+        reason = (
+            "Windows Mail store (store.vol): messages, recipients and attachments are read."
+            if path_obj.name.lower() == "store.vol"
+            else "Windows Mail store (HxStore.hxd): listed; the Hx format is not parsed."
+            if path_obj.name.lower() == "hxstore.hxd"
+            else "Windows Mail artifact detected; listed only."
+        )
     else:
         return None
 
@@ -925,6 +931,7 @@ def _parse_email_candidate(entry: ContainerEntry, *, container_path: str, contai
         f"Email message - {path_obj.name}" if parser in {"email_eml", "email_mbox"}
         else f"Outlook temp attachment - {path_obj.name}" if parser == "email_outlook_temp_attachment"
         else f"Mailbox inventory - {path_obj.name}" if parser in {"email_pst_inventory", "email_ost_inventory"}
+        else f"Windows Mail store - {path_obj.name}" if path_obj.name.lower() in {"store.vol", "hxstore.hxd"}
         else f"Windows Mail inventory - {path_obj.name}"
     )
     return VelociraptorEvidenceCandidate(
