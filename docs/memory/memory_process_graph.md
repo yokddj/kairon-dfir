@@ -1,6 +1,6 @@
 # Memory Process Graph & Indented Tree
 
-![Indented process tree rebuilt from memory, with command lines and the sources that saw each process.](../assets/screenshots/memory-process-tree.png)
+![Memory process graph rebuilt from a memory image: parent and child processes with their paths and PIDs.](../assets/screenshots/memory-process-tree.png)
 
 ## Architecture
 

@@ -1,6 +1,6 @@
 # Search Timeline, Incident Timeline and Reports
 
-![Investigation Timeline filtered to high-risk events on one host.](../assets/screenshots/timeline.png)
+![Investigation Timeline filtered to high-risk events.](../assets/screenshots/timeline.png)
 
 ## Search Timeline
 

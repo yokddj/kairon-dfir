@@ -22,7 +22,7 @@ hide:
 
 <div class="kd-hero__shot" markdown>
 
-![Kairon DFIR investigation workspace: case navigation, indexed events, detections, findings and high-severity counts.](assets/screenshots/hero.png){ .kd-noshadow }
+![Kairon DFIR case Overview: the side menu (Case, Explore, Activity, Report), the case figures and the investigation progress.](assets/screenshots/hero.png){ .kd-noshadow }
 
 </div>
 
@@ -96,12 +96,12 @@ hide:
 </figure>
 
 <figure markdown>
-![Execution Story showing a cmd.exe to psexec.exe chain.](assets/screenshots/execution-story.png)
+![Execution Story showing an explorer.exe to powershell.exe chain and the selected process detail.](assets/screenshots/execution-story.png)
 <figcaption>Execution Story follows a suspicious chain to its command line.</figcaption>
 </figure>
 
 <figure markdown>
-![Indented process tree rebuilt from memory.](assets/screenshots/memory-process-tree.png)
+![Memory process graph rebuilt from a memory image.](assets/screenshots/memory-process-tree.png)
 <figcaption>The process tree rebuilt from a memory image.</figcaption>
 </figure>
 
