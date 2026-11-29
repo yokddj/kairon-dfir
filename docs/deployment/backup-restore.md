@@ -17,13 +17,13 @@ The code is on GitHub; what a backup protects is your data: the database (cases,
 
 Each backup goes to `./backups/<UTC timestamp>/` (set `DFIR_BACKUP_ROOT` to change it):
 
-- `postgres.sql`: PostgreSQL logical dump of the database
+- `postgres.sql.gz`: PostgreSQL logical dump of the database, compressed (older backups have a plain `postgres.sql`; restore accepts both)
 - `env.backup`: copy of `.env`, readable only by its owner (it holds secrets; keep backups on the Kairon host or encrypted media)
 - `app-data.tgz`: `./data` without `data/tmp` and local mounts (`--run` only)
 - `opensearch-indices.json`: list of the search indexes
 - `manifest.json`: mode, what is and is not included
 
-A full backup can take several GB. Keep one recent full backup and a few database-only ones, and delete older ones: a full disk stops ingestion.
+Database-only backups are pruned automatically: after each successful `--db-only` run only the 5 newest are kept (the new one included). Set `DFIR_BACKUP_KEEP` to keep another number, or `DFIR_BACKUP_KEEP=0` to keep them all. Only folders under `backups/` named like a backup and whose manifest says `db-only` are removed. Full backups (`--run`) are never deleted automatically: they can take several GB, so delete old ones yourself, because a full disk stops ingestion.
 
 If a file changes while `./data` is archived (a log being written), the backup still completes and the manifest says so; only a real archive error stops it.
 

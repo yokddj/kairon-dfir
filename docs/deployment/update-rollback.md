@@ -28,7 +28,7 @@ Take a full backup (`--run`) instead if you have none recent. See [Backup and Re
 ./scripts/upgrade.sh
 ```
 
-It pulls the code (`git pull`), keeps the secrets in `.env` (a copy is left as `.env.backup-<time>` next to it; old copies can be deleted), rebuilds the images and recreates the containers. Data volumes and `./data` are kept. Run it in a terminal that stays open until it finishes: if the session that started it ends halfway, the stack may be left partly rebuilt; run it again.
+It pulls the code (`git pull`), keeps the secrets in `.env` (a copy is left as `.env.backup-<time>` next to it; only the five newest copies are kept), rebuilds the images and recreates the containers. Data volumes and `./data` are kept. Run it in a terminal that stays open until it finishes: if the session that started it ends halfway, the stack may be left partly rebuilt; run it again.
 
 Database migrations and compatibility schema checks run during backend startup. Do not open the UI to analysts until the backend health endpoint reports healthy after the update.
 
