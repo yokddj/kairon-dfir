@@ -4,7 +4,7 @@
 
 The separate **Artifact Views** page is gone: its per-type columns now appear in Search when one artifact type is chosen, and old `/cases/<id>/artifacts?...` links open Search on the same type.
 
-![Search workspace showing a query, filters and facets, and matching result rows.](../assets/screenshots/search.png)
+![Search: category cards with record counts, the Processes artifact type chosen under Execution, and its own columns.](../assets/screenshots/search.png)
 
 ## What it supports
 

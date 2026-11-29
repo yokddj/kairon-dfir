@@ -2,7 +2,7 @@
 
 Findings are analyst-owned notes and conclusions attached to a case. They let investigators document what is relevant, suspicious, pending review, confirmed, or ready to include in a later report without leaving Kairon.
 
-![Findings workspace showing status counts, severity, and correlated finding cards with explanations.](../assets/screenshots/findings.png)
+![Findings workspace with AI-suggested findings, each citing the events it is based on.](../assets/screenshots/findings.png)
 
 ## Notes vs Confirmed Findings
 

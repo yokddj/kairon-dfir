@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/hero.png" alt="Kairon DFIR investigation workspace overview, showing case navigation, indexed events, detections, findings, and high-severity counts." width="900" />
+  <img src="docs/assets/screenshots/hero.png" alt="Kairon DFIR case Overview, showing the side menu, the case figures and the investigation progress." width="900" />
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ Kairon DFIR is a self-hosted, case-centric digital forensics and incident respon
 
 Kairon DFIR is intended for trusted labs and controlled, self-hosted deployments, not as a hosted SaaS. Evidence can contain highly sensitive data; see [SECURITY.md](SECURITY.md) before exposing any deployment beyond your own machine.
 
-![Kairon DFIR walkthrough: Overview, Search, Artifact Views, Host Information, Timeline, Execution Story, Findings, and Reports.](docs/assets/screenshots/demo.gif)
+![Kairon DFIR walkthrough: Overview, Search, Host Information, Timeline, Execution Story, Findings and Reports.](docs/assets/screenshots/demo.gif)
 
 ## Key Capabilities
 
