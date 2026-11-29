@@ -126,3 +126,68 @@ def test_backup_dry_run_is_safe_and_redacts_database_details() -> None:
     assert "pg_dump -U <redacted> -d <redacted>" in result.stdout
     assert "secret_user" not in result.stdout
     assert "secret_db" not in result.stdout
+
+
+def _run_backup_with_fake_compose(workdir: Path, mode: str, keep: str | None = None) -> subprocess.CompletedProcess[str]:
+    fake = workdir / "fake-compose.sh"
+    fake.write_text(
+        '#!/bin/sh\ncase "$*" in *pg_dump*) echo "-- synthetic dump";; *) echo "[]";; esac\n',
+        encoding="utf-8",
+    )
+    env = {**os.environ, "DFIR_COMPOSE": f"sh {fake}"}
+    if keep is not None:
+        env["DFIR_BACKUP_KEEP"] = keep
+    return subprocess.run(
+        ["sh", str(REPO_ROOT / "scripts" / "dfir-backup.sh"), mode],
+        cwd=workdir,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+
+
+def _make_backup_dir(root: Path, name: str, mode: str | None) -> None:
+    folder = root / name
+    folder.mkdir(parents=True)
+    if mode is not None:
+        (folder / "manifest.json").write_text(f'{{\n  "mode": "{mode}"\n}}\n', encoding="utf-8")
+
+
+def test_db_only_backup_is_compressed_and_keeps_only_newest_db_only_backups(tmp_path: Path) -> None:
+    backups = tmp_path / "backups"
+    for day in range(1, 8):
+        _make_backup_dir(backups, f"2020010{day}T000000Z", "db-only")
+    _make_backup_dir(backups, "20200101T120000Z", "run")
+    _make_backup_dir(backups, "20200102T120000Z", None)
+    _make_backup_dir(backups, "keep-me", "db-only")
+
+    result = _run_backup_with_fake_compose(tmp_path, "--db-only", keep="3")
+    assert result.returncode == 0, result.stderr
+
+    remaining = sorted(p.name for p in backups.iterdir())
+    new = [n for n in remaining if n.startswith("20") and not n.startswith("2020")]
+    assert len(new) == 1
+    assert (backups / new[0] / "postgres.sql.gz").is_file()
+    assert not (backups / new[0] / "postgres.sql").exists()
+    # new backup + the two newest old db-only ones; full, unmarked and oddly named folders untouched
+    assert set(remaining) == {
+        new[0],
+        "20200107T000000Z",
+        "20200106T000000Z",
+        "20200101T120000Z",
+        "20200102T120000Z",
+        "keep-me",
+    }
+
+
+def test_full_backup_and_keep_zero_never_prune(tmp_path: Path) -> None:
+    backups = tmp_path / "backups"
+    for day in range(1, 8):
+        _make_backup_dir(backups, f"2020010{day}T000000Z", "db-only")
+
+    assert _run_backup_with_fake_compose(tmp_path, "--db-only", keep="0").returncode == 0
+    assert len(list(backups.iterdir())) == 8
+
+    bad = _run_backup_with_fake_compose(tmp_path, "--db-only", keep="five")
+    assert bad.returncode != 0
+    assert len(list(backups.iterdir())) == 8

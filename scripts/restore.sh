@@ -27,12 +27,13 @@ first_existing() {
   return 1
 }
 
-DUMP="$BACKUP_DIR/postgres.sql"
+# postgres.sql.gz since backups are compressed; older backups have a plain postgres.sql.
+DUMP="$(first_existing postgres.sql.gz postgres.sql || true)"
 DATA_ARCHIVE="$(first_existing app-data.tgz data.tar.gz || true)"
 ENV_BACKUP="$(first_existing env.backup .env.backup || true)"
 
-if [ ! -s "$DUMP" ]; then
-  echo "ERROR: $DUMP not found or empty" >&2
+if [ -z "$DUMP" ] || [ ! -s "$DUMP" ]; then
+  echo "ERROR: no postgres.sql.gz or postgres.sql in $BACKUP_DIR, or it is empty" >&2
   exit 1
 fi
 
@@ -77,7 +78,11 @@ done
 # A plain pg_dump only loads into an empty schema; over existing tables it fails part-way.
 docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
   -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$DUMP" >/dev/null
+if [ "${DUMP%.gz}" != "$DUMP" ]; then
+  gunzip -c "$DUMP" | docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null
+else
+  docker compose exec -T postgres psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" < "$DUMP" >/dev/null
+fi
 
 echo "[5/5] Done."
 echo ""

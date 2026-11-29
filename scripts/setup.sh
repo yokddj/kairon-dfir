@@ -247,6 +247,10 @@ preserve_secrets_from_env() {
   local backup_file="${env_file}.backup-$(date -u +%Y%m%dT%H%M%SZ)"
   cp "$env_file" "$backup_file"
   echo "Backup: $backup_file"
+  # One copy per upgrade adds up; keep the five newest (the timestamp sorts by name).
+  ls -1 "${env_file}".backup-* 2>/dev/null | sort -r | tail -n +6 | while IFS= read -r old; do
+    rm -f -- "$old"
+  done || true
 
   # Read existing secrets
   KAIRON_SESSION_SECRET_EXISTING=$(grep '^KAIRON_SESSION_SECRET=' "$env_file" | sed 's/^KAIRON_SESSION_SECRET=//' || echo "")

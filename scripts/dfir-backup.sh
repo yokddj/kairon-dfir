@@ -5,6 +5,9 @@ MODE="${1:---dry-run}"
 COMPOSE="${DFIR_COMPOSE:-docker compose}"
 BACKUP_ROOT="${DFIR_BACKUP_ROOT:-./backups}"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+# Database-only backups kept after a successful --db-only run (the new one included); 0 keeps all.
+# Full backups (--run) are never removed automatically.
+KEEP="${DFIR_BACKUP_KEEP:-5}"
 OUT_DIR="${BACKUP_ROOT}/${STAMP}"
 
 echo "DFIR backup"
@@ -13,7 +16,7 @@ echo "output=${OUT_DIR}"
 
 if [ "$MODE" = "--dry-run" ]; then
   echo "Would create:"
-  echo "- ${OUT_DIR}/postgres.sql"
+  echo "- ${OUT_DIR}/postgres.sql.gz"
   echo "- ${OUT_DIR}/app-data.tgz"
   echo "- ${OUT_DIR}/opensearch-indices.json"
   echo "- ${OUT_DIR}/manifest.json"
@@ -22,6 +25,7 @@ if [ "$MODE" = "--dry-run" ]; then
   echo "- docker compose exec -T postgres pg_dump -U <redacted> -d <redacted>"
   echo "- tar selected app data directories"
   echo "- curl OpenSearch _cat/indices metadata"
+  echo "- with --db-only: keep the ${KEEP} newest database-only backups (DFIR_BACKUP_KEEP, 0 keeps all)"
   exit 0
 fi
 
@@ -29,11 +33,25 @@ if [ "$MODE" != "--run" ] && [ "$MODE" != "--db-only" ]; then
   echo "Usage: $0 [--dry-run|--run|--db-only]" >&2
   echo "  --run      database, application data (evidence included) and index inventory" >&2
   echo "  --db-only  database, configuration and index inventory only: seconds and megabytes," >&2
-  echo "             enough before an upgrade, which changes the database but not the evidence" >&2
+  echo "             enough before an upgrade, which changes the database but not the evidence;" >&2
+  echo "             older database-only backups beyond DFIR_BACKUP_KEEP (default 5) are removed" >&2
   exit 2
 fi
 
-mkdir -p "$OUT_DIR"
+case "$KEEP" in
+  ''|*[!0-9]*)
+    echo "ERROR: DFIR_BACKUP_KEEP must be a whole number (0 keeps all backups)" >&2
+    exit 2
+    ;;
+esac
+
+# Not -p on the backup folder itself: a second backup in the same second must not reuse (and, on
+# failure, delete) the first one's folder.
+mkdir -p "$BACKUP_ROOT"
+if ! mkdir "$OUT_DIR" 2>/dev/null; then
+  echo "ERROR: ${OUT_DIR} already exists; wait a second and run the backup again" >&2
+  exit 1
+fi
 
 # A backup that stops halfway (Docker not running, disk full) would leave a folder that looks
 # like a backup but holds an empty or truncated dump. Remove it unless the backup finished.
@@ -49,7 +67,10 @@ trap cleanup_incomplete EXIT
 POSTGRES_USER="${POSTGRES_USER:-dfir}"
 POSTGRES_DB="${POSTGRES_DB:-dfir}"
 
+# Dumped to a file first and compressed afterwards, so a failing pg_dump stops the backup
+# (POSIX sh has no pipefail). A SQL dump compresses to about a tenth.
 ${COMPOSE} exec -T postgres pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" > "${OUT_DIR}/postgres.sql"
+gzip "${OUT_DIR}/postgres.sql"
 
 DATA_NOTE="application data directory excluding tmp/local mounts"
 if [ "$MODE" = "--run" ]; then
@@ -119,3 +140,24 @@ EOF
 
 COMPLETED=1
 echo "Backup completed at ${OUT_DIR}"
+
+# Every upgrade takes a database-only backup; without a limit they fill the disk. Only folders
+# named like a backup whose manifest says db-only are counted and removed, newest kept, and
+# only once the new backup is complete.
+if [ "$MODE" = "--db-only" ] && [ "$KEEP" -gt 0 ]; then
+  KEPT=0
+  for NAME in $(ls -1 "$BACKUP_ROOT" | sort -r); do
+    case "$NAME" in
+      [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;;
+      *) continue ;;
+    esac
+    if ! grep -q '"mode": "db-only"' "${BACKUP_ROOT}/${NAME}/manifest.json" 2>/dev/null; then
+      continue
+    fi
+    KEPT=$((KEPT + 1))
+    if [ "$KEPT" -gt "$KEEP" ]; then
+      rm -rf "${BACKUP_ROOT:?}/${NAME}"
+      echo "Removed old database-only backup ${BACKUP_ROOT}/${NAME}"
+    fi
+  done
+fi
