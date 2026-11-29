@@ -70,6 +70,18 @@ UAC_MAPPING_PROPERTIES = {
     **{field: _LONG for field in ("line_number", "pid", "ppid", "local_port", "remote_port", "exit_status")},
     "running": {"type": "boolean"},
 }
+# Windows Error Reporting (app.ingest.windows.wer): Report.wer files and the Application log's
+# crash, hang and WER records.
+WER_MAPPING_PROPERTIES = {
+    **{field: _KW for field in (
+        "artifact_type", "source_file", "event_type", "friendly_event_name", "report_type", "report_id", "report_status",
+        "app_name", "app_path", "app_version", "module_name", "module_version", "module_path", "exception_code",
+        "exception_offset", "hang_type", "bucket", "is_fatal", "loaded_modules",
+    )},
+    **{field: {"type": "keyword", "ignore_above": 2048} for field in ("signature", "store_path", "attached_files")},
+    "upload_time": _DATE,
+    "loaded_module_count": _LONG,
+}
 SEARCH_TEXT_MAX_CHARS = 32 * 1024
 _SEARCH_TEXT_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
 _SEARCH_TEXT_WHITESPACE = re.compile(r"\s+")
@@ -1823,6 +1835,7 @@ def ensure_case_index(case_id: str) -> str:
                         },
                         "macos": {"properties": MACOS_MAPPING_PROPERTIES},
                         "uac": {"properties": UAC_MAPPING_PROPERTIES},
+                        "wer": {"properties": WER_MAPPING_PROPERTIES},
                         "netscaler": {
                             "properties": {
                                 "artifact_family": {"type": "keyword"},
@@ -1965,6 +1978,7 @@ def ensure_case_index(case_id: str) -> str:
                         # Backfill: macos.* and uac.* were undeclared until 2026-11 (macOS/UAC support).
                         "macos": {"properties": MACOS_MAPPING_PROPERTIES},
                         "uac": {"properties": UAC_MAPPING_PROPERTIES},
+                        "wer": {"properties": WER_MAPPING_PROPERTIES},
                         # Backfill: memprocfs.* was undeclared until 2026-11 (stayed in _source only).
                         "memprocfs": {
                             "properties": {

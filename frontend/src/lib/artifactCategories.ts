@@ -19,7 +19,7 @@ export type ArtifactCategoryId = (typeof ARTIFACT_CATEGORIES)[number]["id"];
 const CATEGORY_BY_ARTIFACT: Record<string, ArtifactCategoryId> = {
   prefetch: "execution", amcache: "execution", shimcache: "execution", userassist: "execution", srum: "execution", bits: "execution",
   powershell: "execution", linux_shell_history: "execution", linux_app_history: "execution", macos_knowledgec: "execution",
-  macos_ul_app_execution: "execution", process: "execution", runmru: "execution",
+  macos_ul_app_execution: "execution", process: "execution", runmru: "execution", wer: "execution",
   service: "persistence", scheduled_task: "persistence", autoruns: "persistence", startup_persistence: "persistence", wmi: "persistence",
   linux_persistence: "persistence", linux_cron: "persistence", linux_systemd: "persistence", linux_sudoers: "persistence",
   macos_launchd: "persistence", netscaler_config: "persistence",

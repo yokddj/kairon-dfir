@@ -3,6 +3,7 @@ import re
 
 import yaml
 
+from app.ingest.windows.wer import is_windows_crash_dump_path
 from app.ingest.eztools.detector import detect_eztool_output
 from app.ingest.browser.detector import classify_browser_artifact, looks_like_browser_artifact
 from app.ingest.autoruns.helpers import looks_like_autoruns_artifact
@@ -256,6 +257,21 @@ def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
     suffix = path.suffix.lower()
     header_blob = " ".join((headers or [])).lower()
     header_set = {str(header).strip().lower() for header in (headers or []) if header}
+    # A crash dump Windows wrote for one program sits in a collection next to its report: it is
+    # not a memory image of the machine, and must not be offered to memory analysis as one.
+    if is_windows_crash_dump_path(str(path)):
+        return {
+            "artifact_type": "wer_dump",
+            "profile": "execution_artifact",
+            "parser": "not_implemented",
+            "reason": "Windows crash dump (WER/CrashDumps/Minidump) kept in the evidence; not analysed.",
+        }
+    if suffix == ".wer":
+        return {
+            "artifact_type": "wer",
+            "profile": "execution_artifact",
+            "parser": "wer_report",
+        }
     if suffix in {".raw", ".mem", ".dmp", ".vmem", ".lime", ".aff4"}:
         platform_hint = "linux" if suffix == ".lime" or any(token in lower_name for token in ["linux", "lime"]) else None
         result = {

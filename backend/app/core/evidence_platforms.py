@@ -4,6 +4,7 @@ import enum
 from typing import Any, Iterable
 
 from app.core.artifact_registry import CAPABILITY_KEYS, artifact_registry_entries, artifact_registry_entry
+from app.ingest.windows.wer import is_windows_crash_dump_path
 
 
 class EvidencePlatform(str, enum.Enum):
@@ -176,7 +177,12 @@ def detect_evidence_platform(
     lowered = _lowered_candidates(filename=filename, paths=paths)
     if normalized_evidence_type in MEMORY_EVIDENCE_TYPES:
         return EvidencePlatform.memory.value
-    if normalized_evidence_type != "disk_image" and any(path.endswith((".lime", ".aff4", ".vmem", ".mem", ".dmp", ".dump")) for path in lowered):
+    # A program's crash dump inside a Windows collection (WER, CrashDumps) does not make the
+    # collection a memory image.
+    if normalized_evidence_type != "disk_image" and any(
+        path.endswith((".lime", ".aff4", ".vmem", ".mem", ".dmp", ".dump")) and not is_windows_crash_dump_path(path)
+        for path in lowered
+    ):
         return EvidencePlatform.memory.value
     hits = _count_platform_hits(lowered)
     present = [platform for platform, count in hits.items() if count > 0]
