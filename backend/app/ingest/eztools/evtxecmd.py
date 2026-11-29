@@ -10,6 +10,7 @@ from xml.etree import ElementTree as ET
 
 from dateutil import parser as date_parser
 
+from app.ingest.windows.wer import apply_wer_event_fields
 from app.analysis.suspicious import detect_suspicious_path, detect_suspicious_powershell
 from app.ingest.eztools.base import ArtifactParser, read_delimited_rows
 from app.ingest.normalization.event_data_search import searchable_values, windows_event_data_search_values
@@ -1331,6 +1332,8 @@ def _normalize_evtx_row(case_id: str, evidence_id: str, artifact_id: str, raw_ro
     document["tags"] = sorted(set(tags))
     _apply_sysmon_normalization(document, event_id, event_data, provider, channel)
     _apply_security_4663_normalization(document, event_id, event_data, provider, channel)
+    if apply_wer_event_fields(document, event_id=event_id, provider=provider, event_data=event_data):
+        suspicious_reasons.extend(document.get("suspicious_reasons") or [])
     document["suspicious_reasons"] = sorted(set(reason for reason in suspicious_reasons if reason))
     document["raw_summary"] = " | ".join(f"{key}={str(value)[:160]}" for key, value in list(raw.items())[:12] if value not in (None, ""))[:2000]
     document["search_text"] = _build_search_text(document)

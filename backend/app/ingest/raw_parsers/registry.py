@@ -7,6 +7,7 @@ from app.ingest.raw_parsers.sam_identity_parser import WindowsSamIdentityRawPars
 from app.ingest.raw_parsers.service_parser import WindowsServiceRawParser
 from app.ingest.raw_parsers.shimcache_parser import ShimcacheRawParser
 from app.ingest.raw_parsers.system_hive_identity_parser import WindowsSystemHiveIdentityRawParser
+from app.ingest.raw_parsers.wer_parser import WerReportRawParser
 
 
 def get_raw_parsers() -> list:
@@ -20,4 +21,5 @@ def get_raw_parsers() -> list:
         WindowsSystemHiveIdentityRawParser(),
         WindowsSamIdentityRawParser(),
         WindowsProfileListRawParser(),
+        WerReportRawParser(),
     ]

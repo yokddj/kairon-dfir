@@ -24,6 +24,7 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 | USN Journal | partial | CSV, JSON, JSONL | MFTECmd parsed output | Artifact Explorer, Search, Timeline | No active raw UsnJrnl2Csv backend. |
 | Prefetch | stable | PF, CSV | native raw parser, PECmd CSV | Artifact Explorer, Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
 | Registry / RECmd | partial | CSV, raw hives | RECmd, KAPE, Velociraptor | Artifact Explorer, Search, Timeline | Not every registry key has a semantic parser. |
+| Windows Error Reporting | beta | Report.wer, EVTX 1000/1001/1002 | native raw parser, EVTX normalizers | Search, Timeline | Crash dumps are kept, not analysed; localized signature names are read by position for known report types only. |
 | LNK | stable | LNK, CSV | native raw parser, LECmd | Artifact Explorer, Search, Timeline | LNK interaction is not guaranteed execution. |
 | Jump Lists | stable | automaticDestinations, customDestinations, CSV | native raw parser, JLECmd | Artifact Explorer, Search, Timeline | Recent-item activity is not direct execution proof. |
 | Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Artifact Explorer, Search, Timeline | Inventory/presence context, not proof of execution. |
@@ -56,6 +57,7 @@ Quick reference for locating the parser code and recognizing typical input filen
 | --- | --- | --- |
 | EVTX | `*_EvtxECmd_Output.csv` | `backend/app/ingest/eztools/evtxecmd.py` |
 | Prefetch | `*_PECmd_Output.csv`, raw `*.pf` | `backend/app/ingest/eztools/pecmd.py`, `backend/app/ingest/raw_parsers/prefetch_parser.py` |
+| Windows Error Reporting | raw `Report.wer`, Application log 1000/1001/1002 | `backend/app/ingest/windows/wer.py`, `backend/app/ingest/raw_parsers/wer_parser.py` |
 | LNK | `*_LECmd_Output.csv`, raw `*.lnk` | `backend/app/ingest/eztools/lecmd.py`, `backend/app/ingest/raw_parsers/lnk_parser.py` |
 | Jump Lists | `*_JLECmd_Output.csv`, raw `automaticDestinations`/`customDestinations` | `backend/app/ingest/jumplists/*` |
 | Registry | `*_RECmd_Output.csv`, RECmd Batch outputs | `backend/app/ingest/eztools/recmd.py` |

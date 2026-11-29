@@ -1595,7 +1595,7 @@ def _initial_runtime_artifact_status(*, artifact_info: dict, parallel_safe: bool
 def _finalize_artifact_status(*, parser_name: str | None, record_count: int, raw_parser_status: str | None) -> str:
     parser_name = str(parser_name or "").lower()
     raw_parser_status = str(raw_parser_status or "").lower()
-    native_raw_parsers = {"evtx_raw", "lnk_raw", "prefetch_raw", "amcache_raw", "shimcache_raw", "windows_service_registry"}
+    native_raw_parsers = {"evtx_raw", "lnk_raw", "prefetch_raw", "amcache_raw", "shimcache_raw", "windows_service_registry", "wer_report"}
     linux_raw_parsers = {
         "linux_journal_raw",
         "linux_auth_raw",
@@ -1960,6 +1960,13 @@ def _run_pending_reconciliation_baseline(db: Session, evidence: Evidence, metada
 
 PARSER_CAPABILITIES: dict[str, dict] = {
     "evtx_raw": {
+        "parallel_safe": True,
+        "resource_class": "cpu_io",
+        "max_parallelism": 4,
+        "requires_ordering": False,
+        "shared_state": False,
+    },
+    "wer_report": {
         "parallel_safe": True,
         "resource_class": "cpu_io",
         "max_parallelism": 4,
@@ -6015,7 +6022,7 @@ def ingest_evidence(evidence_id: str) -> None:
         artifacts_processed = len(skipped_mode_artifacts)
         raw_artifacts = [item for item in artifacts if _artifact_is_raw_not_parsed(item)]
         result_artifacts = [item for item in artifacts if not _artifact_is_raw_not_parsed(item)]
-        native_raw_artifacts = [item for item in result_artifacts if str(item.get("parser") or "").lower() in {"evtx_raw", "lnk_raw", "prefetch_raw", "amcache_raw", "shimcache_raw", "windows_service_registry"}]
+        native_raw_artifacts = [item for item in result_artifacts if str(item.get("parser") or "").lower() in {"evtx_raw", "lnk_raw", "prefetch_raw", "amcache_raw", "shimcache_raw", "windows_service_registry", "wer_report"}]
         manifest["stats"]["detected_artifacts"] = total_artifacts
         manifest["stats"]["skipped_artifacts"] = len(skipped_mode_artifacts)
         manifest["stats"]["results_artifacts_skipped"] = len(skipped_mode_artifacts)

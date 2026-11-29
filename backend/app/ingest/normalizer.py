@@ -1903,6 +1903,10 @@ def normalize_row(case_id: str, evidence_id: str, artifact_id: str, row: dict, a
     elif artifact_family.startswith("netscaler_"):
         detected_host = document["host"]["hostname"]
         document = normalize_netscaler_row(document, row, source_path=source_path, artifact_type=artifact_type, detected_host=detected_host)
+    elif artifact_type == "wer":
+        from app.ingest.windows.wer import normalize_wer_report_row
+
+        document = normalize_wer_report_row(document, row, artifact_meta)
     elif artifact_type == "srum":
         # Before the filename heuristics: SRUM_PushNotifications.csv would otherwise read as a notification store.
         document = normalize_srum_row(document, row, artifact_meta)
@@ -2313,7 +2317,7 @@ def normalize_file(case_id: str, evidence_id: str, artifact_id: str, path: Path,
             "bulk_index_errors": 0,
         }
         return []
-    if parser_name in {"evtx_raw", "lnk_raw", "prefetch_raw", "amcache_raw", "shimcache_raw", "windows_service_registry", "windows_system_hive_facts", "windows_sam_identity", "windows_profile_list"}:
+    if parser_name in {"evtx_raw", "lnk_raw", "prefetch_raw", "amcache_raw", "shimcache_raw", "windows_service_registry", "windows_system_hive_facts", "windows_sam_identity", "windows_profile_list", "wer_report"}:
         raw_parser = route_raw_parser(path, parser_name_hint=parser_name)
         if parser_name == "evtx_raw":
             result = raw_parser.parse(

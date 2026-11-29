@@ -17,6 +17,7 @@ const ARTIFACT_REGISTRY: UiArtifactDefinition[] = [
   { id: "shimcache", label: "Shimcache", aliases: ["appcompat"], platforms: ["windows"], view: "execution_artifacts" },
   { id: "amcache", label: "Amcache", platforms: ["windows"], view: "execution_artifacts" },
   { id: "lnk", label: "LNK / Shortcuts", platforms: ["windows"], view: "execution" },
+  { id: "wer", label: "Crash & hang reports (WER)", aliases: ["wer_report"], platforms: ["windows"], view: "auto" },
   { id: "jumplist", label: "Jump Lists", platforms: ["windows"], view: "jumplist" },
   { id: "browser", label: "Browser History", platforms: ["windows", "linux", "macos"], view: "browser" },
   { id: "service", label: "Services", aliases: ["services"], platforms: ["windows"], view: "persistence" },

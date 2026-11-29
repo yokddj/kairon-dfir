@@ -84,6 +84,14 @@ RAW_PARSEABLE = {
         "source_tool": "native_registry",
         "source_format": "registry_hive",
     },
+    "wer_report": {
+        "parser": "wer_report",
+        "parser_status": "parsed_native",
+        "supported": True,
+        "reason": "Windows Error Reporting report (Report.wer) can be parsed natively.",
+        "source_tool": "native_wer",
+        "source_format": "wer",
+    },
 }
 
 

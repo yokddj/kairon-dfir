@@ -31,6 +31,7 @@ from app.ingest.usb.helpers import infer_usb_user_from_path, looks_like_setupapi
 from app.ingest.wmi.helpers import looks_like_wmi_artifact
 from app.ingest.velociraptor.models import VelociraptorDiscoveryResult, VelociraptorEvidenceCandidate
 from app.ingest.velociraptor.path_utils import normalize_velociraptor_path, relative_display_path
+from app.ingest.windows.wer import is_wer_report_path
 from app.ingest.velociraptor.zip_inventory import ContainerEntry, EvidenceContainer, inventory_summary, open_evidence_container
 
 logger = logging.getLogger(__name__)
@@ -1535,6 +1536,31 @@ def _detect_raw_candidate(entry: ContainerEntry, entry_map: dict[str, ContainerE
                 container_type=container_type,
                 container_path=container_path,
             )
+    if is_wer_report_path(entry.path):
+        native = describe_raw_candidate(entry.path, "wer_report")
+        if native:
+            normalized_path = normalize_velociraptor_path(entry.path)
+            return VelociraptorEvidenceCandidate(
+                id=_candidate_id("wer", entry.path),
+                category="wer",
+                artifact_type="wer_report",
+                parser_status=str(native["parser_status"]),
+                display_name=f"WER report - {Path(entry.path).parent.name or Path(entry.path).name}",
+                original_path=entry.path,
+                local_path=entry.local_path or "",
+                normalized_windows_path=normalized_path,
+                filename=Path(entry.path).name,
+                user=extract_user_from_path(normalized_path),
+                parser=str(native["parser"]),
+                size=entry.size,
+                mtime=entry.mtime,
+                confidence="medium",
+                supported=bool(native["supported"]),
+                reason=str(native["reason"]),
+                warnings=[],
+                container_type=container_type,
+                container_path=container_path,
+            )
     if Path(entry.path).suffix.lower() == ".pf":
         native = describe_raw_candidate(entry.path, "prefetch_raw")
         executable_name_guess, prefetch_hash_guess = _parse_prefetch_filename(Path(entry.path).name)
@@ -2528,6 +2554,18 @@ def list_velociraptor_artifacts(root: Path, selected_candidates: list[dict] | No
                         "lnk_artifact_type": candidate.get("artifact_type"),
                         "user": candidate.get("user"),
                         "lnk_location": candidate.get("lnk_location"),
+                    }
+                )
+            elif candidate.get("category") == "wer":
+                artifacts.append(
+                    {
+                        **common,
+                        "artifact_type": "wer",
+                        "parser": "wer_report",
+                        "profile": "execution_artifact",
+                        "source_tool": "native_wer",
+                        "source_format": "wer",
+                        "user": candidate.get("user"),
                     }
                 )
             elif candidate.get("category") == "prefetch":

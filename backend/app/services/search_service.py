@@ -1405,8 +1405,9 @@ def _format_event_result(
     matched_fields = sorted((hit.get("highlight") or {}).keys())
     title = str(event.get("message") or source.get("raw_summary") or event.get("type") or artifact.get("name") or "Event")
     # Linux and macOS rows always carry the log line or event text itself; their raw_summary is
-    # only the generic "field=value | ..." dump of the parsed row, unreadable as a summary.
-    platform_row = any(isinstance(source.get(key), dict) for key in ("linux", "macos"))
+    # only the generic "field=value | ..." dump of the parsed row, unreadable as a summary. A WER
+    # record's message names the program that failed, which its raw dump does not.
+    platform_row = any(isinstance(source.get(key), dict) for key in ("linux", "macos")) or bool(source.get("wer"))
     linux_message = (source.get("message") or event.get("message")) if platform_row else None
     summary = str(linux_message or source.get("raw_summary") or event.get("message") or title)
     return {

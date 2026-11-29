@@ -6,6 +6,7 @@ import re
 
 from dateutil import parser as date_parser
 
+from app.ingest.windows.wer import apply_wer_event_fields
 from app.analysis.suspicious import detect_suspicious_path, is_suspicious_double_extension, is_windows_unc_path, normalize_windows_path_for_classification
 from app.ingest.autoruns.discovery import looks_like_startup_folder_path
 from app.ingest.cloud_sync.helpers import detect_cloud_provider_from_path
@@ -1572,6 +1573,7 @@ def normalize_evtx_row(document: dict, row: dict, artifact_meta: dict) -> dict:
     )
     document = _apply_sysmon_event_normalization(document, row, event_id, source_file)
     document = _apply_security_4663_normalization(document, row, event_id)
+    apply_wer_event_fields(document, event_id=event_id, provider=provider, event_data=document["windows"].get("event_data") or row)
     if classification.source_match and classification.category == "process":
         document["execution"].update(
             {
