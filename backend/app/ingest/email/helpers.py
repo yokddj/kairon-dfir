@@ -34,7 +34,11 @@ THUNDERBIRD_MBOX_NAMES = {
     "templates",
 }
 OUTLOOK_TEMP_PATTERN = re.compile(r"users\\[^\\]+\\appdata\\local\\microsoft\\windows\\inetcache\\content\.outlook\\", re.IGNORECASE)
-WINDOWS_MAIL_STORE_PATTERN = re.compile(r"users\\[^\\]+\\appdata\\local\\comms\\(?:unistoredb\\store\.vol|unistore\\data\\)", re.IGNORECASE)
+WINDOWS_MAIL_STORE_PATTERN = re.compile(
+    r"users\\[^\\]+\\appdata\\local\\(?:comms\\(?:unistoredb\\store\.vol|unistore\\data\\)"
+    r"|packages\\microsoft\.windowscommunicationsapps_[^\\]+\\localstate\\hxstore\.hxd$)",
+    re.IGNORECASE,
+)
 THUNDERBIRD_PROFILE_PATTERN = re.compile(r"users\\[^\\]+\\appdata\\roaming\\thunderbird\\profiles\\", re.IGNORECASE)
 OUTLOOK_MAILBOX_PATTERN = re.compile(
     r"users\\[^\\]+\\(?:appdata\\local|local settings\\application data)\\microsoft\\outlook\\",

@@ -507,7 +507,7 @@ def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
             else "email_mbox" if suffix == ".mbox"
             else "email_pst_inventory" if suffix == ".pst"
             else "email_ost_inventory" if suffix == ".ost"
-            else "email_windows_mail_inventory" if path.name.lower() == "store.vol" and "comms" in normalized_path
+            else "email_windows_mail_inventory" if (path.name.lower() == "store.vol" and "comms" in normalized_path) or (path.name.lower() == "hxstore.hxd" and "windowscommunicationsapps" in normalized_path)
             else "email_outlook_temp_attachment" if "content.outlook" in normalized_path
             else "email_mbox" if "thunderbird\\profiles\\" in normalized_path and suffix not in {".msf", ".sqlite"}
             else "email_generic_raw"
