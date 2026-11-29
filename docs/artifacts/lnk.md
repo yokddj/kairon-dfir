@@ -93,7 +93,7 @@ the normalized event will show:
 - `lnk.effective_path_source = local_path`
 - `file.path = C:\Users\analyst\Desktop\DFIRLabEvidence\DFIRLab-training-dataset`
 
-This way `Search`, `Artifact Explorer`, and `Semi-automated Analysis` stop showing useless summaries like `Desktop\\`.
+This way `Search` and the activity pages stop showing useless summaries like `Desktop\\`.
 
 ## What TargetCreated / Modified / Accessed mean
 
@@ -138,7 +138,7 @@ Kairon DFIR flags as interesting:
 Today LNK feeds:
 
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Investigation Timeline`
 - `Semi-automated Analysis`
 

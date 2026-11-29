@@ -34,7 +34,7 @@ Tags are normalized to lowercase, trimmed, deduplicated, and safe for filtering.
 
 Findings can link to a case, evidence, case host, artifact id, artifact family/type, source event id, and a source view such as `memory`, `evidence`, `artifact_explorer`, or `search`.
 
-Contextual Create finding actions prefill these fields when launched from Evidence Detail, Search, Artifact Explorer, or Memory.
+Contextual Create finding actions prefill these fields when launched from Evidence Detail, Search, Timeline or Memory.
 
 ## Creating Findings From Artifacts And Events
 
@@ -43,7 +43,7 @@ Use `Create finding from this` when you are reviewing a concrete suspicious row 
 Supported entry points:
 
 - Search result rows and search detail actions.
-- Artifact Explorer focused rows, including browser/downloads, PowerShell, Windows Events, Registry, Services, Scheduled Tasks, Defender, Network, Prefetch, Autoruns, and generic artifact rows.
+- Search rows of one artifact type, including browser/downloads, PowerShell, Windows Events, Registry, Services, Scheduled Tasks, Defender, Network, Prefetch, Autoruns, and generic artifact rows.
 - Memory: process rows, Find Evil indicators and processes, network connections and suspicious memory regions. The title names what was seen and in which process, Find Evil's review priority sets the severity, and a network finding keeps the remote address as a related IP.
 - Evidence Detail keeps `Create finding for this evidence`, which links the whole evidence item rather than a specific event or artifact row.
 

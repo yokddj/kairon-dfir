@@ -126,6 +126,7 @@ nav:
           - artifacts/powershell_artifacts.md
           - artifacts/prefetch.md
           - artifacts/wer.md
+          - artifacts/email.md
           - artifacts/lnk.md
           - artifacts/jumplists.md
           - artifacts/registry.md

@@ -1,11 +1,15 @@
 # Search
 
-`Search` is the main investigation workspace. `Search Timeline` is a Search view for exploring results filtered by time; `Incident Timeline` is the curated/reportable story of the case. `Artifact Views` are specialized views by artifact family.
+`Search` is the main investigation workspace: every artifact type of the case, disk and memory, is searched and browsed from here. `Search Timeline` is a Search view for exploring results filtered by time; `Incident Timeline` is the curated/reportable story of the case.
+
+The separate **Artifact Views** page is gone: its per-type columns now appear in Search when one artifact type is chosen, and old `/cases/<id>/artifacts?...` links open Search on the same type.
 
 ![Search workspace showing a query, filters and facets, and matching result rows.](../assets/screenshots/search.png)
 
 ## What it supports
 
+- category cards and one **Artifact type** list (below).
+- **Predefined searches** for common questions, per platform.
 - free text and IOC-aware search.
 - command flags and Windows paths as phrases.
 - filters by case, evidence, host, time, artifact type, parser, backend variant, markings and risk.
@@ -16,7 +20,7 @@
 
 ## Case time window
 
-The time range is one window per case, shared by Search, Timeline, Artifact Views, Command History, Linux Authentication and the memory Shell History tab (where it filters by process start time): set it on any of them and it still applies after moving to another. While it is set, the top bar shows it as a `Time: … → …` chip; its ✕ clears it everywhere. *Clear time* and *Clear filters* clear it too.
+The time range is one window per case, shared by Search, Timeline, Command History, Linux Authentication and the memory Shell History tab (where it filters by process start time): set it on any of them and it still applies after moving to another. While it is set, the top bar shows it as a `Time: … → …` chip; its ✕ clears it everywhere. *Clear time* and *Clear filters* clear it too.
 
 - It is kept per case (a window from one incident means nothing in another) and survives a reload.
 - A link that carries `time_from`/`time_to` (for example *events around this one*) replaces the window; a link without them keeps it.
@@ -26,7 +30,7 @@ The time range is one window per case, shared by Search, Timeline, Artifact View
 
 ## Text match modes
 
-Search, Timeline, Artifact Views and Command History use the same text engine, with the same three modes (`search_mode` in the API):
+Search, Timeline and Command History use the same text engine, with the same three modes (`search_mode` in the API):
 
 | Mode | Matches | Example |
 | --- | --- | --- |
@@ -35,6 +39,29 @@ Search, Timeline, Artifact Views and Command History use the same text engine, w
 | **Exact** | the whole text as an exact phrase, or an exact hash / IP / SID / GUID | `powershell -enc` |
 
 A bare Windows event ID (`4624`) is always matched as an event ID.
+
+## Categories, artifact types and disk or memory
+
+Above the results, cards group the case's artifact types: **All**, **Execution**, **Persistence**, **Logons & accounts**, **Browsers & downloads**, **System logs**, **Files**, **Devices, network & cloud**, **System & registry** and **Memory**, each with the number of records the case holds. A category the case has nothing in stays dimmed with *none*.
+
+- Choosing a card narrows the search to its types; the **Artifact type** list then offers only those types, with their counts.
+- Choosing one type (or several that share a layout) shows that type's own columns, the ones the former Artifact Views page had (Prefetch run count and last run, MFT timestamps, Defender threat and action...). Startup & Persistence, MOTW, email and MFT keep their dedicated view inside Search.
+- When the case has both disk and memory evidence, a **Disk + memory / Disk / Memory** switch narrows by origin. Each result carries a **Disk** or **Memory** badge (the parser or plugin is in its tooltip). Timelines recovered from a memory image (MemProcFS, Volatility) count as Memory.
+- A search held to a category or type returns only records of those types: findings are not mixed in unless *Finding* is one of them.
+
+Memory families are listed as their own types (Processes, Network connections, DLLs and modules, Handles, Injected code, MemProcFS timelines...), so they never collide with disk types of the same name.
+
+## Predefined searches
+
+**Predefined searches** opens a catalogue of ready-made searches for Windows, Linux, macOS and memory (high-risk events, programs that ran, process creation, PowerShell activity, services, scheduled tasks, logons, browser history, downloads, logs cleared, Defender detections...). The catalogue opens on the platforms the case has. A search the case cannot answer stays listed, dimmed, with the reason (for example *not collected in this case*). Running one replaces the category and origin chosen before, so it searches exactly what it says.
+
+## Sorting
+
+Clicking a column header sorts on the server, over all matches, not just the page shown (`sort=<field>:<asc|desc>` in the API). Columns stored as one exact value sort: time, severity, host, user, program, artifact, event ID, file name, path and size, MFT timestamps, addresses and ports. Free-text columns (message, command line) and columns that combine several fields (Prefetch run count and last run, the execution path) do not sort; their header is not a button.
+
+## Search syntax help
+
+The **Search syntax** link under the query box lists the operators and shortcuts below as examples; clicking one fills the box.
 
 ## Quick filters
 
@@ -132,24 +159,8 @@ Search Timeline preserves Search context:
 
 MFT/filesystem documents are excluded by default from Search Timeline because full MFT can add hundreds of thousands of timestamped rows. Include them with:
 
-- `artifact_type=mft`
+- `artifact_type=mft` (choosing the MFT type in Search)
 - `include_filesystem_timeline=true`
-- opening timeline from the MFT Artifact View
-
-## Artifact Views vs Search
-
-Use Search for global investigation and pivots.
-
-Use Artifact Views when you need specialized columns:
-
-- MFT path/deleted/timestamps
-- Defender threat/action/path
-- User Activity MRU/program/path fields
-- Prefetch run counts
-- LNK/Jumplist targets
-- Amcache/Shimcache inventory fields
-
-Artifact Views should always offer a way back to Search for matching documents.
 
 ## Hiding routine system activity
 
@@ -232,6 +243,16 @@ Linux:
 | `logformat:` | text log format detected | `logformat:syslog` |
 
 Any `linux.*` field can also be searched by its full name.
+
+Windows Error Reporting (crash and hang reports, see [WER](../artifacts/wer.md)):
+
+| Field | Example |
+| --- | --- |
+| `wer.exception_code` | `wer.exception_code:c0000005` |
+| `wer.module_name` | `wer.module_name:ntdll.dll` |
+| `wer.app_path`, `wer.module_path` | `wer.app_path:*\\Temp\\*` |
+| `wer.loaded_modules` | `wer.loaded_modules:*\\Users\\Public\\*` |
+| `wer.event_type`, `wer.app_name`, `wer.report_id` | `wer.event_type:BEX64` |
 
 The **Investigation Guide** page in the app (sidebar, under Docs) has ready-made searches per question (persistence, logons, lateral movement, sudo…) that run on the active case.
 

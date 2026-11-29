@@ -83,7 +83,7 @@ Depending on the subtype, it may also fill:
 
 ## Key fields the analyst should review
 
-When reviewing Registry events in `Artifact Explorer` or `Search`, the most useful fields are usually:
+When reviewing Registry events in `Search` (Registry type), the most useful fields are usually:
 
 - `registry.artifact_type`
 - `registry.hive`

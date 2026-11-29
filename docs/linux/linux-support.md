@@ -1,6 +1,6 @@
 # Linux Support
 
-Kairon accepts Linux evidence collections as uploaded archives, folders, manual collections, and Velociraptor-style exports. Linux support is focused on auto-discovery, inventory, parser coverage, Search, Artifact Explorer, host assignment, and findings.
+Kairon accepts Linux evidence collections as uploaded archives, folders, manual collections, and Velociraptor-style exports. Linux support is focused on auto-discovery, inventory, parser coverage, Search, host assignment, and findings.
 
 ## Accepted Collection Formats
 
@@ -164,7 +164,7 @@ For syslog, the systemd journal, the generic text parser and fail2ban, the sever
 - Firewall limits: only packet lines are expanded, not the rule configuration; a custom prefix that names no verdict word reads as `log`. `firewalld`'s own daemon log (`/var/log/firewalld`) is not syslog-formatted and is read by the generic text parser.
 
 ### Viewing Linux logs
-Each Linux log family has its own table layout in Artifact Explorer (open **Linux Artifacts** and pick a family). Every layout shows the log's own text in a **Message** column, so the content that matters is on screen even when no parser pulled it into a dedicated field; for the generic text parser the message is the event. Secondary fields are in the **Columns** chooser, not hidden away.
+Each Linux log family has its own table layout in Search (choose the family in **Artifact type**). Every layout shows the log's own text in a **Message** column, so the content that matters is on screen even when no parser pulled it into a dedicated field; for the generic text parser the message is the event. Secondary fields are in the **Columns** chooser, not hidden away.
 
 | Family | Columns shown by default |
 | --- | --- |
@@ -398,7 +398,7 @@ Sigma rules with `logsource: product: linux` run against Linux events. What each
 
 Linux artifacts appear in:
 - **Search** — query by `artifact_family:linux_*` or `platform:linux`
-- **Artifact Explorer** — Linux families listed alongside Windows artifacts
+- **Search** — Linux families listed by category alongside Windows artifacts
 - **Findings** — create findings from Linux events
 
 ## Limitations

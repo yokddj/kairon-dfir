@@ -8,19 +8,19 @@ Kairon keeps the active case, host and evidence visible while moving between inv
 2. Open an evidence detail page to verify integrity, chain of custody and indexing status.
 3. Pivot to `Search` for broad questions scoped to the current host or evidence.
 4. Pivot to `Timeline` when event ordering matters.
-5. Pivot to `Artifact Views` for focused families such as EVTX, MFT, Registry, Defender, MOTW, Prefetch or user activity.
+5. Choose a category or artifact type in Search for focused families such as EVTX, MFT, Registry, Defender, MOTW, Prefetch or user activity.
 6. Pivot to `Memory` when the active evidence is a memory capture.
 7. Promote important events to `Findings` and review them before reporting.
 
 ## Empty or incomplete results
 
-If Search or Artifact Views show no records, check the evidence `Processing` status first. Then review `Parser Coverage` to confirm whether the artifact family is supported, partially supported or intentionally out of scope.
+If Search shows no records, check the evidence `Processing` status first. Then review `Parser Coverage` to confirm whether the artifact family is supported, partially supported or intentionally out of scope.
 
 ## Host context and filtering
 
 The global host selector scopes investigation views by `host_id` when Kairon has resolved a canonical host. URLs also keep the display `host` as a readable fallback for older links and evidence that only has a host name. Host-name matching is normalized case-insensitively and treats short names such as `WS-01` as equivalent to FQDN-style names such as `WS-01.local`.
 
-Host scope applies consistently to `Evidence & Ingest`, `Processing`, `Search`, `Artifact Views`, `Memory` and the investigation context panel. Clear the host filter from the top bar or the context panel when you need to inspect all hosts or evidence without host attribution.
+Host scope applies consistently to `Evidence & Ingest`, `Processing`, `Search`, `Memory` and the investigation context panel. Clear the host filter from the top bar or the context panel when you need to inspect all hosts or evidence without host attribution.
 
 Memory evidence remains isolated per evidence item. If a memory URL points to evidence outside the active host scope, Kairon shows a clear mismatch message instead of silently displaying memory results from another host.
 
@@ -36,4 +36,4 @@ If the assigned host and detected host differ, the UI shows a mismatch indicator
 
 ## Shareable links
 
-Case-scoped URLs preserve useful filters such as `host_id`, `host` and `evidence_id`. Share links from Search, Timeline, Artifact Views or Memory when another analyst needs the same investigation context.
+Case-scoped URLs preserve useful filters such as `host_id`, `host` and `evidence_id`. Share links from Search, Timeline or Memory when another analyst needs the same investigation context.

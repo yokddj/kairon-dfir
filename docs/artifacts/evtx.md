@@ -156,6 +156,18 @@ Another example:
    - `windows.event_data`
    - `windows.payload`
 
+## Large EVTX files and time limits
+
+A big `Security.evtx` can take minutes. Kairon only stops reading a file when it stops making progress, not because it is slow:
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `EVTX_ARTIFACT_MAX_SECONDS` | 180 | After this time a file is only marked **slow**; reading goes on. |
+| `EVTX_NO_PROGRESS_STALL_SECONDS` | 600 | A file whose record count does not move for this long is stopped. |
+| `EVTX_MAX_ACTIVE_RUNTIME_SECONDS` | 3600 | Hard limit for one file, however it progresses. |
+
+The native Python reader is used as a fallback only when EvtxECmd fails before its first batch of records. Until 2026-11 (#253), passing 180 seconds counted as an EvtxECmd failure: the file was read again from the start with the slower reader, and large files ended as "EVTX artifact exceeded 180s" with the retry left queued.
+
 ## Retrying an EVTX that stopped partway
 
 A large or damaged `.evtx` can stop before the end (timeout, worker restart). It then appears in the failed artifacts list on the evidence page, where **Retry** reads it again with a slower, safer mode. A retry reads the whole file again; when it ends, Kairon compares it with the earlier run(s) of the same file and keeps the events of whichever reached more records, removing the others, so the events are never duplicated and a retry that stops sooner does not lose what was already indexed. Retrying again later works the same way.

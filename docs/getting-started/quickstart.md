@@ -39,7 +39,7 @@ The most recommended evidence to upload today is:
 Check:
 
 1. Evidence status.
-2. The case's `Artifact Views`.
+2. The case's `Search`, choosing a category or artifact type.
 3. `Activity`, in case there were parsing/indexing errors.
 4. `Search`, to confirm the case's events appear.
 
@@ -67,7 +67,7 @@ Tip:
 You can reach the event from:
 
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Detections`, if the detection points to an event
 - `Timeline`
 
@@ -121,7 +121,7 @@ Use `Detections` to:
 Today you can create findings from:
 
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Investigation Timeline`
 - `Detections`
 

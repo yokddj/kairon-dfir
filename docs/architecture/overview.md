@@ -23,7 +23,7 @@ The current pipeline already has specialized routes for:
 - Recycle Bin
 - Enriched USB
 
-All of these converge on `NormalizedEvent`, which then feeds Search, Artifact Explorer, Timeline, detections, and semi-automatic analysis.
+All of these converge on `NormalizedEvent`, which then feeds Search, Timeline, detections and the activity pages.
 
 ## Frontend
 
@@ -41,7 +41,7 @@ All of these converge on `NormalizedEvent`, which then feeds Search, Artifact Ex
 - `Dashboard`
 - `Cases`
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Investigation Timeline`
 - `Semi-automatic Analysis`
 - `Activity`

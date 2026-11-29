@@ -35,7 +35,7 @@ Endpoints, all under `backend/app/api/routes_evidence_preflight.py`:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/cases/{case_id}/ingestion-readiness` | Server Health Check (Step 0 below) |
+| `GET /api/cases/{case_id}/ingestion-readiness` | Server status, shown under **Technical details** in the confirmation step (below) |
 | `POST /api/cases/{case_id}/evidence-uploads` | Stage a file/folder/server path once, run Preflight against it, return `{session, preflight, health}` |
 | `POST /api/cases/{case_id}/evidence-uploads/{id}/preflight` | Re-run Preflight against the already-staged copy (e.g. after a platform override) — no re-upload |
 | `POST /api/cases/{case_id}/evidence-uploads/{id}/promote` | Confirm processing: reuses the staged bytes to call the real, unmodified upload route (`upload_evidence` / `upload_disk_image` / `upload_evidence_folder` / `register_evidence_path`) |
@@ -76,7 +76,7 @@ Guarantees:
   siblings; promotion passes the **complete, ordered segment set** to
   `upload_disk_image` — segments 2..N are never dropped.
 
-## Server Health Check (Step 0)
+## Server status (Technical details)
 
 `backend/app/services/ingestion_health.py` (`check_ingestion_readiness`).
 Reuses `app.services.task_registry.build_task_health_snapshot()` for

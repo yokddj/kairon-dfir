@@ -19,34 +19,34 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 
 | Family | Status | Input formats | Source tools | Main views | Key limitations |
 | --- | --- | --- | --- | --- | --- |
-| Windows Event Logs / EVTX | stable | EVTX, CSV, JSON, JSONL | EvtxECmd, Velociraptor, KAPE | Artifact Explorer, Search, Timeline, Detections, Command History, Process Graph | Field richness depends on event payload and audit policy. |
-| $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Artifact Explorer, Search, Timeline | Full indexing is explicit because volume can be high. |
-| USN Journal | partial | CSV, JSON, JSONL | MFTECmd parsed output | Artifact Explorer, Search, Timeline | No active raw UsnJrnl2Csv backend. |
-| Prefetch | stable | PF, CSV | native raw parser, PECmd CSV | Artifact Explorer, Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
-| Registry / RECmd | partial | CSV, raw hives | RECmd, KAPE, Velociraptor | Artifact Explorer, Search, Timeline | Not every registry key has a semantic parser. |
+| Windows Event Logs / EVTX | stable | EVTX, CSV, JSON, JSONL | EvtxECmd, Velociraptor, KAPE | Search, Timeline, Detections, Command History, Process Graph | Field richness depends on event payload and audit policy. |
+| $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Search, Timeline | Full indexing is explicit because volume can be high. |
+| USN Journal | partial | CSV, JSON, JSONL | MFTECmd parsed output | Search, Timeline | No active raw UsnJrnl2Csv backend. |
+| Prefetch | stable | PF, CSV | native raw parser, PECmd CSV | Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
+| Registry / RECmd | partial | CSV, raw hives | RECmd, KAPE, Velociraptor | Search, Timeline | Not every registry key has a semantic parser. |
 | Windows Error Reporting | beta | Report.wer, EVTX 1000/1001/1002 | native raw parser, EVTX normalizers | Search, Timeline | Crash dumps are kept, not analysed; localized signature names are read by position for known report types only. |
-| LNK | stable | LNK, CSV | native raw parser, LECmd | Artifact Explorer, Search, Timeline | LNK interaction is not guaranteed execution. |
-| Jump Lists | stable | automaticDestinations, customDestinations, CSV | native raw parser, JLECmd | Artifact Explorer, Search, Timeline | Recent-item activity is not direct execution proof. |
-| Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Artifact Explorer, Search, Timeline | Inventory/presence context, not proof of execution. |
-| Shimcache / AppCompat | stable | CSV, registry-derived rows | AppCompatCacheParser, ShimCacheParser | Artifact Explorer, Search, Timeline | Execution semantics are cautious and OS-dependent. |
-| Scheduled Tasks | stable | XML, CSV, JSON, JSONL | Task Scheduler XML, KAPE, Velociraptor | Artifact Explorer, Search, Timeline, Detections | Presence requires context. |
-| Services | stable | CSV, registry-derived rows | Velociraptor, RECmd, KAPE | Artifact Explorer, Search, Timeline, Detections | Not every service is malicious. |
-| Autoruns / ASEP | partial | CSV, TSV, XML, JSON, JSONL | Sysinternals Autoruns, KAPE | Artifact Explorer, Search, Timeline, Detections | Some ASEP sources are inventory-only. |
-| Defender | stable | EVTX, CSV, JSON, JSONL, LOG, DetectionHistory | Defender logs, KAPE, Velociraptor | Artifact Explorer, Search, Timeline, Detections | No-data is common and is not parser failure. |
-| PowerShell | stable | EVTX, CSV, JSON, JSONL, TXT, PS1 | EvtxECmd, KAPE, Velociraptor | Artifact Explorer, Search, Timeline, Command History, Process Graph | PSReadLine often lacks reliable forensic timestamp. |
-| Browser | stable | SQLite, CSV, JSON, JSONL | native SQLite parser, KAPE, Velociraptor | Artifact Explorer, Search, Timeline | Credential and cookie stores are intentionally not parsed. |
-| Recycle Bin | stable | $I raw, CSV, JSON, JSONL | native $I parser, RBCmd | Artifact Explorer, Search, Timeline | $I/$R pairing depends on available files. |
-| USB | partial | SetupAPI log, CSV, JSON, JSONL, TXT, registry rows | KAPE, Velociraptor | Artifact Explorer, Search, Timeline | USB presence does not prove exfiltration. |
-| BITS | partial | CSV, JSON, JSONL, TXT, qmgr inventory | bitsadmin output, KAPE | Artifact Explorer, Search, Timeline, Detections | Raw qmgr support may be inventory-only. |
-| Network / DNS / WLAN | partial | CSV, JSON, JSONL, TXT, XML, hosts file | Velociraptor, netsh, ipconfig | Artifact Explorer, Search, Timeline | Many outputs are configuration/context, not events. |
-| Cloud Sync | partial | CSV, JSON, JSONL, LOG, TXT, INI | KAPE, Velociraptor, manual collections | Artifact Explorer, Search, Timeline | Does not prove exfiltration by itself. |
-| WMI | partial | CSV, JSON, JSONL, EVTX, registry rows | Autoruns, Velociraptor, KAPE | Artifact Explorer, Search, Timeline, Detections | Raw WMI repository parsing is incomplete. |
-| Shellbags | supported | raw hive, CSV | SBECmd (raw `NTUSER.DAT`/`UsrClass.dat` on the Linux worker) and SBECmd output | Artifact Explorer, Search, Timeline | Shell namespace paths mapped to drive and UNC paths. |
-| SRUM | supported | raw `SRUDB.dat`, CSV, JSON, JSONL | native ESE reader (dissect.esedb) and SrumECmd output | Artifact Explorer, Search, Timeline | SrumECmd itself cannot run on Linux; the native reader writes SrumECmd's columns. |
-| Email | experimental | EML, MBOX, Windows Mail store.vol, PST/OST and HxStore.hxd inventory | manual collections, KAPE, Velociraptor | Artifact Explorer, Search | PST/OST and the Windows Mail Hx store (HxStore.hxd) are listed, not parsed. Windows Mail store.vol messages not yet seen on a real store with mail. |
-| Windows UI local DBs | partial | CSV, raw `wpndatabase.db` (notifications), raw DB inventory | manual collections, KAPE, Velociraptor | Artifact Explorer, Search, Timeline | `wpndatabase.db` is parsed with its WAL ([windows_notifications.md](windows_notifications.md)); other raw DBs (ActivitiesCache, Windows.edb...) are preserved but not parsed. |
+| LNK | stable | LNK, CSV | native raw parser, LECmd | Search, Timeline | LNK interaction is not guaranteed execution. |
+| Jump Lists | stable | automaticDestinations, customDestinations, CSV | native raw parser, JLECmd | Search, Timeline | Recent-item activity is not direct execution proof. |
+| Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Search, Timeline | Inventory/presence context, not proof of execution. |
+| Shimcache / AppCompat | stable | CSV, registry-derived rows | AppCompatCacheParser, ShimCacheParser | Search, Timeline | Execution semantics are cautious and OS-dependent. |
+| Scheduled Tasks | stable | XML, CSV, JSON, JSONL | Task Scheduler XML, KAPE, Velociraptor | Search, Timeline, Detections | Presence requires context. |
+| Services | stable | CSV, registry-derived rows | Velociraptor, RECmd, KAPE | Search, Timeline, Detections | Not every service is malicious. |
+| Autoruns / ASEP | partial | CSV, TSV, XML, JSON, JSONL | Sysinternals Autoruns, KAPE | Search, Timeline, Detections | Some ASEP sources are inventory-only. |
+| Defender | stable | EVTX, CSV, JSON, JSONL, LOG, DetectionHistory | Defender logs, KAPE, Velociraptor | Search, Timeline, Detections | No-data is common and is not parser failure. |
+| PowerShell | stable | EVTX, CSV, JSON, JSONL, TXT, PS1 | EvtxECmd, KAPE, Velociraptor | Search, Timeline, Command History, Process Graph | PSReadLine often lacks reliable forensic timestamp. |
+| Browser | stable | SQLite, CSV, JSON, JSONL | native SQLite parser, KAPE, Velociraptor | Search, Timeline | Credential and cookie stores are intentionally not parsed. |
+| Recycle Bin | stable | $I raw, CSV, JSON, JSONL | native $I parser, RBCmd | Search, Timeline | $I/$R pairing depends on available files. |
+| USB | partial | SetupAPI log, CSV, JSON, JSONL, TXT, registry rows | KAPE, Velociraptor | Search, Timeline | USB presence does not prove exfiltration. |
+| BITS | partial | CSV, JSON, JSONL, TXT, qmgr inventory | bitsadmin output, KAPE | Search, Timeline, Detections | Raw qmgr support may be inventory-only. |
+| Network / DNS / WLAN | partial | CSV, JSON, JSONL, TXT, XML, hosts file | Velociraptor, netsh, ipconfig | Search, Timeline | Many outputs are configuration/context, not events. |
+| Cloud Sync | partial | CSV, JSON, JSONL, LOG, TXT, INI | KAPE, Velociraptor, manual collections | Search, Timeline | Does not prove exfiltration by itself. |
+| WMI | partial | CSV, JSON, JSONL, EVTX, registry rows | Autoruns, Velociraptor, KAPE | Search, Timeline, Detections | Raw WMI repository parsing is incomplete. |
+| Shellbags | supported | raw hive, CSV | SBECmd (raw `NTUSER.DAT`/`UsrClass.dat` on the Linux worker) and SBECmd output | Search, Timeline | Shell namespace paths mapped to drive and UNC paths. |
+| SRUM | supported | raw `SRUDB.dat`, CSV, JSON, JSONL | native ESE reader (dissect.esedb) and SrumECmd output | Search, Timeline | SrumECmd itself cannot run on Linux; the native reader writes SrumECmd's columns. |
+| Email | experimental | EML, MBOX, Windows Mail store.vol, PST/OST and HxStore.hxd inventory | manual collections, KAPE, Velociraptor | Search | PST/OST and the Windows Mail Hx store (HxStore.hxd) are listed, not parsed. Windows Mail store.vol messages not yet seen on a real store with mail. |
+| Windows UI local DBs | partial | CSV, raw `wpndatabase.db` (notifications), raw DB inventory | manual collections, KAPE, Velociraptor | Search, Timeline | `wpndatabase.db` is parsed with its WAL ([windows_notifications.md](windows_notifications.md)); other raw DBs (ActivitiesCache, Windows.edb...) are preserved but not parsed. |
 | Memory | experimental | RAW, DMP, VMEM, LIME, AFF4 | Volatility 3 optional external backend | Memory views, Process Graph, Timeline, Search, Command History, Persistence | Not in Detections or Reports. See Memory Analysis Backends below. |
-| PCAP / network captures | experimental | PCAP, PCAPNG, Zeek-style outputs | manual collections, Zeek outputs | Artifact Explorer, Search | Not complete PCAP forensic coverage. |
+| PCAP / network captures | experimental | PCAP, PCAPNG, Zeek-style outputs | manual collections, Zeek outputs | Search | Not complete PCAP forensic coverage. |
 | Sigma/YARA rule files | stable | YAML, YML, YAR, YARA | manual rule upload | Detections, Rules | Rule files are detection content, not evidence artifacts. |
 
 ## Backend Modules and Common Source Filenames

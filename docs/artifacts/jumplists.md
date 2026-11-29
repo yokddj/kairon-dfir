@@ -142,7 +142,7 @@ That case is reflected in:
 Today Jump Lists feed:
 
 - `Search`
-- `Artifact Explorer`
+- `Search` (with the artifact type chosen)
 - `Investigation Timeline`
 - Semi-automatic analysis
 

@@ -1,148 +1,80 @@
 # Application sections
 
-## Dashboard
-
-- **What it's for**: quick view of the overall case/platform status.
-- **What it shows**: counters, status, activity summary.
-- **What to look at first**: whether there are indexed events, evidence and detections.
+The side menu of an open case has four groups, with no submenus: **Case**, **Explore**, **Activity** and **Report**. A page appears only when the case has the data it needs. For example, Execution Stories and Memory appear in a case with Windows or memory evidence, and are absent from a macOS-only case. The account menu at the bottom holds the instance pages (System, Users, Service Tokens, AI Assistant, S3 Source, Azure Blob Source, Docs, Investigation Guide).
 
 ## Cases
 
-- **What it's for**: creating, opening and deleting cases.
-- **What it shows**: case list and access to case detail.
-- **What to look at first**: which case is active and what evidence it has.
+- **What it's for**: creating, opening, archiving and deleting cases. Case actions live here only, not inside the case.
+- **What to look at first**: which case is active and how much evidence it holds.
 
-## Search
+## Case
 
-- **What it's for**: global search across normalized events.
-- **What it shows**: global table for mixed results, with specific views when the set is homogeneous.
-- **What it supports**:
-  - textual query
-  - IOC
-  - contains
-  - field filters
-  - pagination
-- **When to use it**: when you don't yet know which source the lead comes from and want to quickly find text, users, EventIDs, paths, Registry keys, hashes or IPs.
-- **What to look at first**: `windows.event_id`, `event.type`, `process.command_line`, `tags`
-- **Create findings**: select events and use `Create Finding from selected events`
+### Overview
 
-## Artifact Explorer
+- **What it shows**: the case's figures first, then the next actions that apply to the platforms of the case (no PowerShell search or Defender notice in a case without Windows). Secondary actions are folded under **More actions**.
+- **Host identity notices**: when evidence names its machine differently from the host it was assigned to, or two hosts look like the same machine (short name vs FQDN), an amber notice offers to review it (see Host Information below).
 
-- **What it's for**: reviewing a specific source with columns tailored to each evidence type.
-- **What it shows**: events filtered by `artifact.type` / `artifact.name`, with views adapted for `evtx`, `prefetch`, `lnk`, `jumplist`, `registry`, etc.
-- **When to use it**: when you already know you want to review a specific source rather than a global mix.
-- **What to look at**:
-  - JSON detail
-  - `raw`
-  - `windows.payload`
-  - `lnk.effective_path`
-  - `jumplist.effective_path`
-  - `registry.key_path`
-  - `registry.value_name`
-  - `registry.value_data`
-  - `tags`
-  - `suspicious_reasons`
-- **Create findings**: select events from the current artifact and create a finding linked to the case
-- **Empty columns**: a column with no value on any row of the current page is hidden automatically, so each view shows what the data actually has; it comes back by itself on a page where it has values. The **Columns** menu marks such columns "Empty on this page" (and columns with few values "Mostly empty") and lets you show or hide any column.
-- **Types listed**: the artifact type list shows only what the case contains. Linux families appear by their own name (SSH, Network Config, Packages…); DNS is offered only when the case has DNS events: Sysmon DNS queries, other DNS query logs, DNS cache entries or resolver configuration.
+### Evidence
 
-## Memory Analysis
+- **What it shows**: one table with every piece of evidence of the case and its processing state, in the same place as the processing queue (old `?tab=processing` links land here). A memory image opens its memory analysis; other evidence opens its evidence page.
+- **Evidence page**: one status, one main action and a **⋯** menu; a single progress block for the current run (Prepare, Parse, Index, Finish); **What was found** by artifact family; failures only when there are some; empty results as a note; technical details folded. When the stored file is no longer on disk, the page says so and hides *Re-index* and *Verify integrity*. EZ Tools re-parsing (LNK, Jump Lists, Amcache, Shimcache) is a card on this page.
+- **Adding evidence**: the upload wizard shows the host on one line, *Host: X · detected in the evidence as Y*; a new host is pre-filled with the detected name, with a warning if another name is typed. The confirmation step shows only failed checks; classification, partitions, pipeline and resource checks are under **Technical details**. See [Unified evidence ingestion](../evidence/unified-evidence-ingestion.md).
 
-- **What it's for**: registering and reviewing the isolated state of authorized RAM/memory evidence.
-- **Current status**: Stable (Core DFIR Capability, since 2026-10-25). The capability itself is enabled by default (`memory_enabled=true`); execution of Volatility 3 profiles remains disabled by default (`MEMORY_ANALYSIS_ENABLED=false`) until an administrator explicitly enables it together with upload, external execution and the `memory-worker`; MemProcFS runs FindEvil (the Find Evil tab).
-- **Recommended flow**: `Case -> Memory Analysis -> Add memory image`. The generic Evidence Upload form still works, but the dedicated upload shows capability, privacy, authorization and progress more clearly.
-- **What it shows**: case mode (`empty`, `disk_only`, `memory_only`, `hybrid`), `memory_dump` evidence, upload readiness, backend readiness, run metadata/process and isolated results.
-- **Where else memory shows**: memory results reach the case Timeline, Search, Command History (process command lines, console and shell history, with the account that owns each process from `windows.getsids`) and Persistence, and the report's Memory Analysis section. They do not reach Artifact Explorer, SIEM or Execution Stories; in Detections, only the event log records and Amcache entries MemProcFS recovers appear (normalized like their disk copies, so Sigma and the built-in detections apply). Findings can be created from memory process rows, Find Evil indicators and processes, network connections and suspicious memory regions — see `docs/search-and-investigation/findings-notes.md`.
-- **Legal rule**: use only your own RAM evidence, authorized evidence, or lab evidence created for that purpose. Do not upload or commit dumps containing third-party data without authorization.
+### Host Information
 
-## Investigation Timeline
+- **What it shows**: what the evidence says about each host (identity, OS, users, network), with its source. See [Host Information](../evidence/host-information.md).
+- **Host identity**: evidence that names itself differently from its host (UAC header, Linux inventory, collection or EVTX metadata, or the name most of its records carry) and pairs of hosts that look like one machine raise a notice here, in **Manage hosts** and on the Overview. The actions are **Merge** (choosing the name), **Add alias**, or **Different machines** (recorded, and not raised again).
 
-- **What it's for**: chronologically ordering what has been indexed.
-- **What it shows**: events by timestamp.
-- **How to use it**: useful for reconstructing the overall sequence, understanding what happened before/after, and pivoting to specific events.
-- **When to use it**: when the main question is temporal rather than about artifact type.
-- **Create findings**: select events from the timeline sequence and turn them into an investigable finding
+## Explore
 
-## Semi-automatic analysis
+### Search
 
-- **What it's for**: grouping already-normalized activity into categories useful for DFIR.
-- **What it shows**: programs, PowerShell, logons, RDP, tasks, services, network, Defender, suspicious findings, opened files, recent documents, applications used, opened scripts, network/USB paths and timeline.
-- **Currently strong sources**: EVTX via `EvtxECmd_Output.csv`, Prefetch via `PECmd_Output.csv`, LNK via `LECmd_Output.csv` and Jump Lists via `JLECmd_Output.csv`.
-- **What to look at first**: summary, PowerShell, logons, persistence, Defender and, if investigating user interaction, `Opened Files`, `Recent Documents`, `Applications Used` and `Opened Scripts`.
+- **What it's for**: searching and browsing every artifact type of the case, disk and memory, from one page.
+- **What it shows**: category cards (Execution, Persistence, Logons & accounts, Browsers & downloads, System logs, Files, Devices, network & cloud, System & registry, Memory) and one **Artifact type** list; with one type chosen, that type's own columns. **Predefined searches** holds ready-made searches per platform; **Search syntax** lists the operators. See [Search](search.md).
+- **Empty columns**: a column with no value on any row of the current page is hidden automatically; the **Columns** menu marks such columns "Empty on this page" (or "Mostly empty") and shows or hides any column.
+- **Create findings**: select events and use *Create Finding from selected events*.
+- The former **Artifact Views** page is part of Search now; its links open Search on the same type.
+
+### Timeline
+
+- **What it's for**: the case's events in time order, to rebuild the sequence and see what happened before and after an event.
+- **Create findings**: select events and turn them into a finding.
+
+### Source Tables
+
+- **What it's for**: the tables a tool produced as they are (EZ Tools CSVs, MemProcFS tables...), with their own columns. See [Source tables](source-tables.md).
+
+### Files
+
+- **What it's for**: one entry for the case's file views. When the case has more than one, they are tabs: **Browse** (the extracted file tree), **File listing** (a UAC bodyfile, searched on demand) and **File changes** (macOS FSEvents, searched on demand).
 
 ## Activity
 
-- **What it's for**: internal platform activity.
-- **What it shows**: ingestion jobs, imports, rule runs, errors and operational events.
-- **What to look at first**: whether a piece of evidence fails to parse or a rule produces no results.
+- **Command History**: commands from PowerShell, shells, scheduled tasks, services and memory, with the account behind each one.
+- **Execution Stories** (Windows): each program with its process creation, Prefetch, Amcache and Shimcache evidence together.
+- **Lateral Movement**: remote logons (Windows logon types 3/8/10, Linux SSH) between hosts of the case; routine accounts hidden by default.
+- **Memory** (when the case has a memory image): the memory analysis of each image.
+  - **Current status**: stable since 2026-10-25. Running Volatility 3 needs `MEMORY_ANALYSIS_ENABLED=true` and the `memory-worker`; MemProcFS runs Find Evil.
+  - **Recommended flow**: *Memory → Add memory image*, which shows capability, privacy, authorization and progress more clearly than the generic upload.
+  - **Where else memory shows**: the case Timeline, Search (under the Memory category, with a Memory badge), Command History, Persistence and the report's Memory Analysis section. In Detections, only the event log records and Amcache entries MemProcFS recovers appear.
+  - **Legal rule**: use only your own RAM evidence, authorized evidence, or lab evidence created for that purpose.
 
-## SIEM
+## Report
 
-- **What it's for**: advanced, field-level analysis of the indexed events.
-- **What it shows**:
-  - Query Builder
-  - Field Explorer
-  - Saved SIEM Queries
-- **What to look at first**: which field you need to pivot on.
-- **When to use it**: when `Search` is no longer enough and you need precise technical queries by field or DSL.
+- **Incident Timeline**: the curated, reportable story of the case, with editable phases.
+- **Detections**: automatic signals (built-in, Sigma, heuristics, YARA). *Create finding*, *Create finding from selected detections* and *Promote to finding* turn them into findings.
+- **Findings**: what the analyst promoted or confirmed. A detection is an automatic signal; a finding is the analyst's. Findings are created from Search, Timeline, Detections, memory rows and by hand.
+- **Reports**: the case report, with optional *Draft with AI*. See [Timeline and reports](timeline_reports.md).
 
-## Rules
+## Account menu
 
-- **What it's for**: managing rules and rule packs.
-- **What it shows**:
-  - individual rules
-  - rule packs
-  - rule runs
-- **What to look at first**: engine, enabled, latest runs and errors.
+- **System**: resource status, workers and queues; **Updates** (newer commits on the followed branch, and *Update now* with the optional host agent) and **Instance settings**. See [Updates and settings](../operations/updates-and-settings.md).
+- **Users**, **Service Tokens**: accounts and machine tokens.
+- **AI Assistant**, **S3 Source**, **Azure Blob Source**: optional integrations, configured by an administrator.
+- **Docs**: this manual inside the app.
+- **Investigation Guide**: one card per common question (what ran, persistence, logons, lateral movement, PowerShell, USB devices, deleted files, browsing, Linux logins, sudo, cron, web attacks…), with ready searches that run on the active case and buttons to the right page. No result does not prove the activity did not happen: the log may be off or not collected.
 
-## Detections
+## Pages reached by link
 
-- **What it's for**: reviewing automatic signals.
-- **What it shows**: builtin, sigma, heuristic and yara detections.
-- **What to look at first**:
-  - engine
-  - severity
-  - source
-  - target_type
-  - reason
-- **Create findings**:
-  - `Create finding` to open an edit box from a detection
-  - `Create finding from selected detections` for several detections from the same case
-  - `Promote to finding` for quick promotion
-
-## Findings
-
-- **What it's for**: consolidating investigable or confirmed findings.
-- **How it differs from Detections**:
-  - `Detection` = automatic signal
-  - `Finding` = item already promoted or confirmed by the analyst
-- **How they're created today**:
-  - manually from the section itself
-  - from events selected in `Search`, `Artifact Explorer` and `Investigation Timeline`
-  - from `Detections`
-
-## Docs
-
-- **What it's for**: usage and maintenance manual for the tool.
-- **What to look at first**:
-  - `Getting Started`
-  - `EVTX`
-  - `Semi-automatic analysis`
-  - `Troubleshooting`
-
-## Investigation Guide
-
-- **What it's for**: knowing where to look for the common questions of an investigation, in the spirit of the SANS DFIR posters.
-- **Where**: sidebar, just below Docs.
-- **What it shows**: one card per question (what was executed, persistence, logons, lateral movement, PowerShell, USB devices, deleted files, browsing, Linux logins, sudo, cron, web attacks…). Each card has ready searches, buttons that open the right view (Artifact Views, Process Graph, Timeline, Host Information…), where the system records the answer, and what stands out.
-- **How to use it**: select a case first; then each search opens Search on that case with the query filled in. Filter the cards by Windows/Linux, by topic or by text (`persistence`, `4624`, `sudo`).
-- **Keep in mind**: no result does not prove the activity did not happen; the log may be off or not collected.
-
-## System
-
-- **What it's for**: resource status and runtime/deploy settings.
-- **What to look at first**:
-  - CPU/RAM/OpenSearch
-  - workers
-  - queues
-  - `AUTO_CREATE_HEURISTIC_DETECTIONS`
+- **SIEM** (`/siem`): Query Builder, Field Explorer and saved queries, for field-level queries Search does not cover.
+- **Activity** (`/activity`): the platform's own jobs, imports, rule runs and errors.
