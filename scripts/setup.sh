@@ -12,6 +12,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/checkout.sh
+source "$SCRIPT_DIR/lib/checkout.sh"
 
 # ---- Platform detection ----
 detect_platform() {
@@ -440,7 +442,7 @@ build_and_start() {
   # The images record the commit they are built from (System > Updates compares it with the
   # branch on GitHub); docker-compose.yml passes these as build arguments.
   if [[ -z "${KAIRON_COMMIT:-}" || "${KAIRON_COMMIT}" == unknown ]]; then
-    KAIRON_COMMIT="$(git -C "$ROOT_DIR" rev-parse HEAD 2>/dev/null || echo unknown)"
+    KAIRON_COMMIT="$(checkout_git rev-parse HEAD 2>/dev/null || echo unknown)"
   fi
   BUILD_DATE="${BUILD_DATE:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
   export KAIRON_COMMIT BUILD_DATE
@@ -770,7 +772,14 @@ do_upgrade() {
 
   echo ""
   echo "Pulling latest code..."
-  git -C "$ROOT_DIR" pull 2>&1 || echo "WARNING: git pull failed. Continuing with local code."
+  if ! checkout_git pull 2>&1; then
+    # From the web UI nobody reads a warning: an upgrade that pulled nothing is a failure there.
+    if [[ "${KAIRON_AGENT_CHILD:-}" == "1" ]]; then
+      echo "ERROR: git pull failed; nothing was rebuilt." >&2
+      exit 1
+    fi
+    echo "WARNING: git pull failed. Continuing with local code."
+  fi
   echo ""
 
   # This shell is still running the setup.sh from before the pull; take the .env migration from

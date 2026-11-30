@@ -27,6 +27,7 @@ from app.services import host_agent
 
 REPO = Path(__file__).resolve().parents[2]
 AGENT_SCRIPT = REPO / "scripts" / "kairon-agent.sh"
+CHECKOUT_LIB = REPO / "scripts" / "lib" / "checkout.sh"
 settings = get_settings()
 
 
@@ -133,8 +134,9 @@ if [[ "$*" == *"active-jobs"* ]]; then cat "$FAKE_JOBS"; exit 0; fi
 exit 0
 """
 FAKE_GIT = """#!/usr/bin/env bash
+if [[ -f "$FAKE_GIT_BROKEN" ]]; then echo "fatal: detected dubious ownership in repository" >&2; exit 128; fi
 if [[ "$*" == *"status --porcelain"* ]]; then cat "$FAKE_GIT_STATUS"; exit 0; fi
-if [[ "$*" == *"rev-parse"* ]]; then echo abcdef123456; exit 0; fi
+if [[ "$*" == *"rev-parse"* ]]; then cat "$FAKE_GIT_HEAD"; exit 0; fi
 exit 0
 """
 
@@ -146,6 +148,8 @@ def fake_host(tmp_path):
     root = tmp_path / "kairon"
     (root / "scripts").mkdir(parents=True)
     shutil.copy(AGENT_SCRIPT, root / "scripts" / "kairon-agent.sh")
+    (root / "scripts" / "lib").mkdir()
+    shutil.copy(CHECKOUT_LIB, root / "scripts" / "lib" / "checkout.sh")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     calls = tmp_path / "calls.txt"
@@ -159,6 +163,7 @@ def fake_host(tmp_path):
         script.chmod(0o755)
     (tmp_path / "jobs").write_text("0\n")
     (tmp_path / "git_status").write_text("")
+    (tmp_path / "git_head").write_text("abcdef123456\n")
     agent = root / "agent"
     (agent / "requests").mkdir(parents=True)
     env = {
@@ -167,6 +172,8 @@ def fake_host(tmp_path):
         "FAKE_CALLS": str(calls),
         "FAKE_JOBS": str(tmp_path / "jobs"),
         "FAKE_GIT_STATUS": str(tmp_path / "git_status"),
+        "FAKE_GIT_HEAD": str(tmp_path / "git_head"),
+        "FAKE_GIT_BROKEN": str(tmp_path / "git_broken"),
         "KAIRON_AGENT_POLL_SECONDS": "0.1",
     }
 
@@ -175,7 +182,15 @@ def fake_host(tmp_path):
         subprocess.run(["bash", str(root / "scripts" / "kairon-agent.sh"), "--once"], env=env, check=True, timeout=60, capture_output=True)
         return json.loads((agent / "status" / f"{request_id}.json").read_text())
 
-    return SimpleNamespace(run=run, calls=calls, jobs=tmp_path / "jobs", git_status=tmp_path / "git_status", agent=agent)
+    return SimpleNamespace(
+        run=run,
+        calls=calls,
+        jobs=tmp_path / "jobs",
+        git_status=tmp_path / "git_status",
+        git_head=tmp_path / "git_head",
+        git_broken=tmp_path / "git_broken",
+        agent=agent,
+    )
 
 
 def test_agent_restarts_only_the_listed_services(fake_host) -> None:
@@ -203,6 +218,19 @@ def test_agent_refuses_while_jobs_run_or_with_local_changes(fake_host) -> None:
     status = fake_host.run(["action=upgrade"], "20261127T120000Z-00000002")
     assert status["state"] == "refused" and "local changes" in status["message"]
     assert "upgrade.sh" not in fake_host.calls.read_text()
+
+
+def test_agent_refuses_to_upgrade_when_git_cannot_read_the_checkout(fake_host) -> None:
+    fake_host.git_broken.touch()
+    status = fake_host.run(["action=upgrade"])
+    assert status["state"] == "refused" and "Git cannot read" in status["message"] and "dubious ownership" in status["message"]
+    assert "upgrade.sh" not in fake_host.calls.read_text() and "dfir-backup.sh" not in fake_host.calls.read_text()
+
+
+def test_agent_never_reports_an_upgrade_without_a_commit_as_done(fake_host) -> None:
+    fake_host.git_head.write_text("")
+    status = fake_host.run(["action=upgrade"])
+    assert status["state"] == "failed" and "could not read which commit" in status["message"]
 
 
 @pytest.mark.parametrize(
@@ -272,7 +300,8 @@ def test_memory_module_reports_the_setting_and_unknown_worker(client, monkeypatc
     assert http.get("/api/admin/memory-module").json()["enabled"] is False
 
 
-def test_agent_reloads_itself_when_its_script_changes_while_idle(fake_host, tmp_path) -> None:
+@pytest.mark.parametrize("changed", ["kairon-agent.sh", "lib/checkout.sh"])
+def test_agent_reloads_itself_when_its_script_changes_while_idle(fake_host, tmp_path, changed) -> None:
     script = fake_host.agent.parent / "scripts" / "kairon-agent.sh"
     log_file = tmp_path / "agent.log"
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "FAKE_CALLS": str(fake_host.calls), "FAKE_JOBS": str(fake_host.jobs), "KAIRON_AGENT_POLL_SECONDS": "0.1"}
@@ -282,7 +311,7 @@ def test_agent_reloads_itself_when_its_script_changes_while_idle(fake_host, tmp_
         deadline = time.time() + 10
         while time.time() < deadline and "started" not in log_file.read_text():
             time.sleep(0.1)
-        with script.open("a") as handle:
+        with (script.parent / changed).open("a") as handle:
             handle.write("\n# changed by an upgrade\n")
         while time.time() < deadline and log_file.read_text().count("started for") < 2:
             time.sleep(0.1)

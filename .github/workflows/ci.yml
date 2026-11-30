@@ -222,6 +222,8 @@ jobs:
             bash -n "$f" || { echo "FAIL: $f"; exit 1; }
           done
           echo "All scripts pass bash -n"
+      - name: Git on a checkout owned by another user, as root
+        run: sudo bash scripts/test-checkout-git.sh
       - name: Shellcheck (advisory)
         run: |
           if command -v shellcheck >/dev/null 2>&1; then

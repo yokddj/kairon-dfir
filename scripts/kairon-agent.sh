@@ -34,6 +34,10 @@ POLL_SECONDS="${KAIRON_AGENT_POLL_SECONDS:-2}"
 AGENT_VERSION=1
 ONCE=false
 [[ "${1:-}" == "--once" ]] && ONCE=true
+CHECKOUT_LIB="$(dirname "$SCRIPT_PATH")/lib/checkout.sh"
+# shellcheck source=lib/checkout.sh
+source "$CHECKOUT_LIB"
+ensure_home
 
 log() { printf '%s kairon-agent: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -47,7 +51,8 @@ json_escape() {
   printf '%s' "$value"
 }
 
-script_checksum() { cksum "$SCRIPT_PATH" 2>/dev/null | awk '{print $1}'; }
+# The agent and the git helpers it sources: a change to either reloads the agent.
+script_checksum() { cat "$SCRIPT_PATH" "$CHECKOUT_LIB" 2>/dev/null | cksum | awk '{print $1}'; }
 
 write_heartbeat() {
   local busy="$1" tmp="$HEARTBEAT.tmp.$$"
@@ -104,8 +109,13 @@ do_restart() {
 }
 
 do_upgrade() {
-  local id="$1" logfile="$LOGS_DIR/$1.log" code
-  if [[ -n "$(git -C "$ROOT_DIR" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+  local id="$1" logfile="$LOGS_DIR/$1.log" code changes commit
+  if ! changes="$(checkout_git status --porcelain --untracked-files=no 2>&1)"; then
+    printf '%s\n' "$changes" >> "$logfile"
+    write_status "$id" upgrade refused checks "Git cannot read the Kairon directory, so nothing was upgraded: $(printf '%s' "$changes" | head -n1)" 1
+    return
+  fi
+  if [[ -n "$changes" ]]; then
     write_status "$id" upgrade refused checks "The Kairon directory has local changes; upgrade by hand." 1
     return
   fi
@@ -119,8 +129,11 @@ do_upgrade() {
   write_status "$id" upgrade running upgrade "Pulling, rebuilding and restarting Kairon."
   KAIRON_AGENT_CHILD=1 run_logged "$logfile" keep_awake "$ROOT_DIR/scripts/upgrade.sh"
   code=$?
-  if [[ $code -eq 0 ]]; then
-    write_status "$id" upgrade done upgrade "Upgraded to $(git -C "$ROOT_DIR" rev-parse --short=12 HEAD 2>/dev/null)." 0
+  commit="$(checkout_git rev-parse --short=12 HEAD 2>/dev/null)"
+  if [[ $code -eq 0 && -z "$commit" ]]; then
+    write_status "$id" upgrade failed upgrade "Kairon was rebuilt, but git could not read which commit it runs; see the log." 1
+  elif [[ $code -eq 0 ]]; then
+    write_status "$id" upgrade done upgrade "Upgraded to $commit." 0
   else
     write_status "$id" upgrade failed upgrade "upgrade.sh failed; see the log. If it stopped before rebuilding, the services kept running." "$code"
   fi

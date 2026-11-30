@@ -15,6 +15,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+# shellcheck source=lib/checkout.sh
+source "$SCRIPT_DIR/lib/checkout.sh"
+ensure_home
 ENV_FILE="$ROOT_DIR/.env"
 AGENT_SCRIPT="$ROOT_DIR/scripts/kairon-agent.sh"
 AGENT_DIR="$ROOT_DIR/agent"
