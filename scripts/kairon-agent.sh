@@ -225,6 +225,13 @@ main() {
   log "started for $ROOT_DIR (pid $$)"
   while true; do
     write_heartbeat ""
+    # A manual ./scripts/upgrade.sh replaces this file without restarting the service (the launchd
+    # plist or systemd unit is unchanged): reload while idle, so a new action is never refused by
+    # the old code.
+    if [[ "$(script_checksum)" != "$checksum" ]]; then
+      log "agent script changed; restarting it"
+      exec bash "$SCRIPT_PATH" "$@"
+    fi
     local next
     next="$(pending_requests | head -n1)"
     if [[ -n "$next" ]]; then
