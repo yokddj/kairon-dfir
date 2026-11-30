@@ -119,6 +119,26 @@ else
   ((pass++)); echo "PASS: no secret echo lines"
 fi
 
+# Test 11: --set-memory on/off rewrites only the memory keys of an existing .env
+memdir="$TMPDIR/memtoggle"
+mkdir -p "$memdir/scripts"
+cp "$SCRIPT_DIR/setup.sh" "$memdir/scripts/"
+printf 'KAIRON_SESSION_SECRET=keep-me\nKAIRON_ENABLE_MEMORY=false\nMEMORY_ANALYSIS_ENABLED=false\nOTHER=1\n' > "$memdir/.env"
+chmod 600 "$memdir/.env"
+bash "$memdir/scripts/setup.sh" --set-memory on --no-build --no-start > "$memdir/on.txt" 2>&1 || true
+assert_contains "set-memory on: flag" "$memdir/.env" "^KAIRON_ENABLE_MEMORY=true$"
+assert_contains "set-memory on: analysis" "$memdir/.env" "^MEMORY_ANALYSIS_ENABLED=true$"
+assert_contains "set-memory on: missing key added" "$memdir/.env" "^MEMORY_UPLOAD_ENABLED=true$"
+assert_contains "set-memory on: shared gid added" "$memdir/.env" "^MEMORY_EVIDENCE_SHARED_GID=[0-9]"
+assert_contains "set-memory keeps secrets" "$memdir/.env" "^KAIRON_SESSION_SECRET=keep-me$"
+assert_contains "set-memory keeps other keys" "$memdir/.env" "^OTHER=1$"
+if [[ "$(grep -c '^KAIRON_ENABLE_MEMORY=' "$memdir/.env")" == 1 ]]; then ((pass++)); echo "PASS: set-memory writes each key once"; else ((fail++)); echo "FAIL: set-memory duplicated a key"; fi
+if [[ "$(stat -c %a "$memdir/.env" 2>/dev/null || stat -f %Lp "$memdir/.env")" == 600 ]]; then ((pass++)); echo "PASS: set-memory keeps .env mode"; else ((fail++)); echo "FAIL: set-memory changed .env mode"; fi
+bash "$memdir/scripts/setup.sh" --set-memory off --no-build --no-start > "$memdir/off.txt" 2>&1 || true
+assert_contains "set-memory off" "$memdir/.env" "^KAIRON_ENABLE_MEMORY=false$"
+assert_contains "set-memory off: uploads" "$memdir/.env" "^MEMORY_UPLOAD_ENABLED=false$"
+assert_exit "set-memory rejects other values" 2 "bash '$memdir/scripts/setup.sh' --set-memory maybe --no-build --no-start"
+
 echo ""
 echo "=== Results: $pass passed, $fail failed ==="
 [[ $fail -eq 0 ]] || exit 1

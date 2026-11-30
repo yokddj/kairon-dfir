@@ -83,6 +83,7 @@ DO_START=true
 DO_UPGRADE=false
 FORCE_RECREATE=false
 VALIDATE_ONLY=false
+SET_MEMORY=""
 HEALTH_TIMEOUT="${KAIRON_HEALTH_TIMEOUT_SECONDS:-180}"
 
 usage() {
@@ -105,6 +106,8 @@ Options:
   --no-start               Generate .env and build but do not start services.
   --force-recreate         Pass --force-recreate to docker compose up.
   --upgrade                Pull code, rebuild, restart — preserves all data.
+  --set-memory on|off      Turn memory analysis on or off on an existing installation (no
+                           code pull): updates .env, builds/starts or stops the memory worker.
   --validate-only          Validate prerequisites and .env, exit without changes.
   --debug                  Write generated secrets to stdout.
   -h, --help               Show this message.
@@ -790,6 +793,58 @@ do_upgrade() {
   exit 0
 }
 
+# Turns memory analysis on or off on an existing installation, as answering the setup question
+# differently would: the memory keys in .env, the memory-worker image and container, and the other
+# services recreated so they read the new .env. No code pull. Run by the host agent when an
+# administrator asks from System > Instance settings, or by hand.
+set_env_key() {
+  local file="$1" key="$2" value="$3" tmp
+  tmp="$(mktemp)"
+  if grep -q "^${key}=" "$file"; then
+    awk -v key="$key" -v value="$value" 'index($0, key "=") == 1 { print key "=" value; next } { print }' "$file" > "$tmp"
+  else
+    cat "$file" > "$tmp"
+    printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  fi
+  # Rewrite in place (cat, not mv) so the file keeps its owner and mode: .env holds secrets.
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
+}
+
+do_set_memory() {
+  local env_file="$ROOT_DIR/.env" key
+  if [[ ! -f "$env_file" ]]; then
+    echo "ERROR: No .env found. Run './scripts/setup.sh' first." >&2
+    exit 1
+  fi
+  case "$SET_MEMORY" in
+    on) ENABLE_MEMORY=true ;;
+    off) ENABLE_MEMORY=false ;;
+    *) echo "ERROR: --set-memory takes on or off." >&2; exit 2 ;;
+  esac
+  preserve_secrets_from_env "$env_file"
+  ENABLE_MEMORY=$([[ "$SET_MEMORY" == on ]] && echo true || echo false)
+  echo "=== Memory analysis: $SET_MEMORY ==="
+  for key in KAIRON_ENABLE_MEMORY MEMORY_ANALYSIS_ENABLED MEMORY_ALLOW_EXTERNAL_TOOL_EXECUTION MEMORY_UPLOAD_ENABLED MEMORY_PROCESS_PROFILE_ENABLED; do
+    set_env_key "$env_file" "$key" "$ENABLE_MEMORY"
+  done
+  if ! grep -q '^MEMORY_EVIDENCE_SHARED_GID=' "$env_file"; then
+    set_env_key "$env_file" MEMORY_EVIDENCE_SHARED_GID "${SUDO_GID:-$(id -g)}"
+  fi
+  echo "Updated .env."
+  if [[ "$DO_START" == true && "$ENABLE_MEMORY" == false ]]; then
+    echo "Stopping the memory worker..."
+    docker compose --profile memory stop memory-worker || true
+    docker compose --profile memory rm -f memory-worker || true
+  fi
+  if [[ "$DO_BUILD" == true || "$DO_START" == true ]]; then
+    FORCE_RECREATE=true
+    build_and_start
+  fi
+  echo "Memory analysis is now $SET_MEMORY."
+  exit 0
+}
+
 # ---- Argument parsing ----
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -808,6 +863,7 @@ while [[ $# -gt 0 ]]; do
     --no-start) DO_START=false; shift ;;
     --force-recreate) FORCE_RECREATE=true; shift ;;
     --upgrade) DO_UPGRADE=true; shift ;;
+    --set-memory) SET_MEMORY="${2:-}"; shift 2 || shift ;;
     --validate-only) VALIDATE_ONLY=true; shift ;;
     --debug)
       echo "=== Debug: secrets will NOT be generated ==="
@@ -826,6 +882,12 @@ detect_platform
 if [[ "$DO_UPGRADE" == true ]]; then
   check_prerequisites
   do_upgrade
+fi
+
+# ---- Memory analysis on/off ----
+if [[ -n "$SET_MEMORY" ]]; then
+  [[ "$DO_BUILD" == true || "$DO_START" == true ]] && check_prerequisites
+  do_set_memory
 fi
 
 # ---- Validate only ----

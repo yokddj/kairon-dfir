@@ -153,7 +153,7 @@ def fake_host(tmp_path):
     for name, body in (("docker", FAKE_DOCKER), ("git", FAKE_GIT)):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
-    for name in ("dfir-backup.sh", "upgrade.sh"):
+    for name in ("dfir-backup.sh", "upgrade.sh", "setup.sh"):
         script = root / "scripts" / name
         script.write_text(f'#!/usr/bin/env bash\necho "{name} $*" >> "$FAKE_CALLS"\n')
         script.chmod(0o755)
@@ -218,3 +218,55 @@ def test_agent_rejects_anything_else(fake_host, lines) -> None:
     status = fake_host.run(lines)
     assert status["state"] == "refused"
     assert "restart" not in fake_host.calls.read_text() and "upgrade.sh" not in fake_host.calls.read_text()
+
+
+def test_agent_turns_memory_on_with_a_backup_first(fake_host) -> None:
+    status = fake_host.run(["action=memory", "memory=on"])
+    calls = fake_host.calls.read_text().splitlines()
+    assert status["state"] == "done" and status["action"] == "memory" and "on" in status["message"]
+    backup = next(index for index, line in enumerate(calls) if line.startswith("dfir-backup.sh --db-only"))
+    setup = next(index for index, line in enumerate(calls) if line.startswith("setup.sh --set-memory on"))
+    assert backup < setup
+    assert "upgrade.sh" not in fake_host.calls.read_text()
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["action=memory"],
+        ["action=memory", "memory=maybe"],
+        ["action=memory", "memory=on; rm -rf /"],
+        ["action=memory", "memory=on", "services=backend"],
+        ["action=upgrade", "memory=on"],
+        ["action=restart", "services=backend", "memory=off"],
+    ],
+)
+def test_agent_rejects_malformed_memory_requests(fake_host, lines) -> None:
+    status = fake_host.run(lines)
+    assert status["state"] == "refused"
+    assert "setup.sh" not in fake_host.calls.read_text() and "dfir-backup.sh" not in fake_host.calls.read_text()
+
+
+def test_memory_request_needs_on_or_off(agent_dir, client) -> None:
+    _beat(agent_dir)
+    db, http = client
+    assert http.post("/api/admin/host-agent/requests", json={"action": "memory"}).status_code == 409
+    assert http.post("/api/admin/host-agent/requests", json={"action": "memory", "memory": "maybe"}).status_code == 409
+    assert http.post("/api/admin/host-agent/requests", json={"action": "upgrade", "memory": "on"}).status_code == 409
+    assert http.post("/api/admin/host-agent/requests", json={"action": "memory", "memory": 1}).status_code == 400
+    response = http.post("/api/admin/host-agent/requests", json={"action": "memory", "memory": "on"})
+    assert response.status_code == 202 and response.json()["memory"] == "on"
+    request_file = next((agent_dir / "requests").glob("*.req")).read_text()
+    assert "action=memory" in request_file and "memory=on" in request_file
+    event = db.query(AppActivityEvent).one()
+    assert event.activity_type == "host_agent_memory_requested" and event.title == "Memory analysis on requested"
+
+
+def test_memory_module_reports_the_setting_and_unknown_worker(client, monkeypatch) -> None:
+    _db, http = client
+    monkeypatch.setattr(settings, "memory_analysis_enabled", True)
+    monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:1/0")
+    body = http.get("/api/admin/memory-module").json()
+    assert body["enabled"] is True and body["worker_online"] is None
+    monkeypatch.setattr(settings, "memory_analysis_enabled", False)
+    assert http.get("/api/admin/memory-module").json()["enabled"] is False

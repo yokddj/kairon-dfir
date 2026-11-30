@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import InstanceSettingsSection, { formatSettingValue } from "./InstanceSettingsSection";
+import MemoryModuleCard from "./MemoryModuleCard";
 import UpdatesSection from "./UpdatesSection";
 import type { InstanceSettingEntry, InstanceSettingsResponse } from "../../api/client";
 
@@ -12,6 +13,7 @@ const getInstanceSettingsMock = vi.fn();
 const updateInstanceSettingsMock = vi.fn();
 const getHostAgentMock = vi.fn();
 const requestHostAgentActionMock = vi.fn();
+const getMemoryModuleMock = vi.fn();
 
 vi.mock("../../api/client", () => ({
   api: {
@@ -21,6 +23,7 @@ vi.mock("../../api/client", () => ({
     updateInstanceSettings: (settings: unknown) => updateInstanceSettingsMock(settings),
     getHostAgent: () => getHostAgentMock(),
     requestHostAgentAction: (payload: unknown) => requestHostAgentActionMock(payload),
+    getMemoryModule: () => getMemoryModuleMock(),
   },
 }));
 
@@ -75,6 +78,8 @@ beforeEach(() => {
   getHostAgentMock.mockReset();
   getHostAgentMock.mockResolvedValue(NO_AGENT);
   requestHostAgentActionMock.mockReset();
+  getMemoryModuleMock.mockReset();
+  getMemoryModuleMock.mockResolvedValue({ enabled: true, worker_online: true, queue: "memory" });
 });
 
 describe("UpdatesSection", () => {
@@ -197,5 +202,53 @@ describe("InstanceSettingsSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use .env" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(updateInstanceSettingsMock).toHaveBeenCalledWith({ MAX_ARCHIVE_DEPTH: null }));
+  });
+});
+
+
+describe("MemoryModuleCard", () => {
+  beforeEach(() => {
+    getMemoryModuleMock.mockReset();
+    getHostAgentMock.mockReset();
+    requestHostAgentActionMock.mockReset();
+  });
+
+  it("shows memory analysis off with the command when there is no host agent", async () => {
+    getMemoryModuleMock.mockResolvedValue({ enabled: false, worker_online: false, queue: "memory" });
+    getHostAgentMock.mockResolvedValue({ available: false, active_jobs: null, requests: [] });
+    renderWithClient(<MemoryModuleCard />);
+    expect(await screen.findByTestId("memory-module-state")).toHaveTextContent("Off");
+    expect(await screen.findByText("./scripts/setup.sh --set-memory on")).toBeInTheDocument();
+    // Off is a choice, not a problem: no worker warning.
+    expect(screen.queryByTestId("memory-module-worker-down")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Turn memory analysis on" })).not.toBeInTheDocument();
+  });
+
+  it("asks the host agent to turn it on after a confirmation that names the licenses", async () => {
+    getMemoryModuleMock.mockResolvedValue({ enabled: false, worker_online: false, queue: "memory" });
+    getHostAgentMock.mockResolvedValue({ available: true, active_jobs: { total: 0, queues: {} }, requests: [] });
+    requestHostAgentActionMock.mockResolvedValue({ id: "r1", action: "memory", memory: "on", services: [], state: "queued" });
+    renderWithClient(<MemoryModuleCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turn memory analysis on" }));
+    expect(screen.getByText(/AGPL-3.0/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm: turn memory analysis on" }));
+    await waitFor(() => expect(requestHostAgentActionMock).toHaveBeenCalledWith({ action: "memory", memory: "on" }));
+  });
+
+  it("offers to turn it off and warns only when no memory worker is running", async () => {
+    getMemoryModuleMock.mockResolvedValue({ enabled: true, worker_online: false, queue: "memory" });
+    getHostAgentMock.mockResolvedValue({ available: true, active_jobs: { total: 0, queues: {} }, requests: [] });
+    renderWithClient(<MemoryModuleCard />);
+    expect(await screen.findByTestId("memory-module-state")).toHaveTextContent("On");
+    expect(await screen.findByTestId("memory-module-worker-down")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Turn memory analysis off" })).toBeInTheDocument();
+  });
+
+  it("does not warn when the worker state is unknown", async () => {
+    getMemoryModuleMock.mockResolvedValue({ enabled: true, worker_online: null, queue: "memory" });
+    getHostAgentMock.mockResolvedValue({ available: false, active_jobs: null, requests: [] });
+    renderWithClient(<MemoryModuleCard />);
+    expect(await screen.findByTestId("memory-module-state")).toHaveTextContent("On");
+    expect(screen.queryByTestId("memory-module-worker-down")).not.toBeInTheDocument();
   });
 });
