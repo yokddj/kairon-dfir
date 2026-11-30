@@ -929,6 +929,9 @@ export type Evidence = {
   id: string;
   /** False when the original file or folder is no longer on disk; null when there is no path to check. */
   source_available?: boolean | null;
+  /** Evidence detail only, once progress is old: the ingest job in the queue ("started"/"queued") and its worker heartbeat. */
+  worker_job_status?: string | null;
+  worker_heartbeat_at?: string | null;
   case_id: string;
   original_filename: string;
   stored_path: string;

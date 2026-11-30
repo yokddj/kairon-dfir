@@ -56,6 +56,10 @@ TERMINAL_RUN_STATUSES = {"completed", "completed_with_errors", "failed", "cancel
 # orphaned work-horse (matches DEFAULT_AUTOPILOT_POLICY's heartbeat_timeout_seconds,
 # already used for benchmark runs) rather than just a slow one.
 STALE_INGEST_HEARTBEAT_SECONDS = 600
+# From this age of the progress heartbeat on, the evidence page also asks RQ whether the job is
+# still alive, so the UI can tell a long artifact (job alive) from a dead worker before it
+# would call the run stalled.
+INGEST_LIVENESS_LOOKUP_SECONDS = 300
 
 
 def _utcnow_iso() -> str:
@@ -97,7 +101,10 @@ def _find_ingest_job(evidence_id: str) -> dict[str, Any]:
     for job_id in started.get_job_ids():
         job = ingest_queue.fetch_job(job_id)
         if _job_matches_evidence(job, evidence_id):
-            return {"exists": True, "status": "started", "job_id": job.id}
+            # RQ's worker refreshes last_heartbeat while the work-horse is alive, even in the middle of
+            # one long artifact that reports no progress of its own.
+            heartbeat = getattr(job, "last_heartbeat", None)
+            return {"exists": True, "status": "started", "job_id": job.id, "last_heartbeat": heartbeat.isoformat() if heartbeat else None}
     for job_id in ingest_queue.job_ids:
         job = ingest_queue.fetch_job(job_id)
         if _job_matches_evidence(job, evidence_id):
@@ -808,9 +815,15 @@ def maybe_reconcile_stale_ingest(db: Session, item: Evidence) -> bool:
         return False
     metadata = dict(item.metadata_json or {})
     heartbeat_age = _elapsed_seconds_since(metadata.get("heartbeat_at"))
-    if heartbeat_age is None or heartbeat_age < STALE_INGEST_HEARTBEAT_SECONDS:
+    if heartbeat_age is None or heartbeat_age < INGEST_LIVENESS_LOOKUP_SECONDS:
         return False
-    if _ingest_job_is_alive(item.id):
+    job_state = _find_ingest_job(item.id)
+    if job_state["exists"] and job_state["status"] in {"started", "queued"}:
+        # Not persisted: read by EvidenceRead for this response only.
+        item.worker_job_status = job_state["status"]
+        item.worker_heartbeat_at = job_state.get("last_heartbeat")
+        return False
+    if heartbeat_age < STALE_INGEST_HEARTBEAT_SECONDS:
         return False
     release_stale_ingest_lock(
         item,

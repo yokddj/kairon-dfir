@@ -6,6 +6,7 @@ import { useOptionalTimeRangeContext } from "../context/TimeRangeContext";
 import { useTimezonePreference } from "../context/TimezoneContext";
 import { formatTimestamp } from "../lib/time";
 import { useHostContext } from "../hooks/useHostContext";
+import { useUpdateStatus } from "../hooks/useUpdateStatus";
 
 const CASE_WARNING_TEXT: Record<string, string> = {
   failed_evidence_present: "Some evidence failed to process",
@@ -34,6 +35,7 @@ export default function Topbar() {
   const { activeHostId, activeHostSummary, setHostFilter, clearHostFilter } = useHostContext();
   const { timezoneMode, setTimezoneMode, effectiveTimezone, userTimezone } = useTimezonePreference();
   const { data: cases } = useQuery({ queryKey: ["cases"], queryFn: api.listCases });
+  const { updateAvailable, status: updateStatus } = useUpdateStatus();
   const timeRangeContext = useOptionalTimeRangeContext();
   const timeRange = timeRangeContext?.timeRange ?? { from: "", to: "" };
   const timeRangeActive = Boolean(activeCase && (timeRange.from || timeRange.to));
@@ -133,6 +135,17 @@ export default function Topbar() {
             <option value="case">TZ: Case</option>
             <option value="utc">TZ: UTC</option>
           </select>
+          {updateAvailable ? (
+            <Link
+              to="/system?tab=updates"
+              data-testid="topbar-update-available"
+              title={`${updateStatus?.commits_behind ?? ""} new commits on ${updateStatus?.branch ?? "main"}`}
+              className="flex items-center gap-2 rounded-full border border-accent/40 bg-accent/10 px-4 py-2 text-xs text-accent"
+            >
+              <span className="h-2 w-2 rounded-full bg-accent" aria-hidden="true" />
+              Update available
+            </Link>
+          ) : null}
           {warnings.length && activeCase ? (
             <Link
               to={`/cases/${activeCase.id}/evidence`}

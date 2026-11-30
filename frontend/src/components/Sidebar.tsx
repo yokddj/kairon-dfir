@@ -28,6 +28,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useActiveCase } from "../context/ActiveCaseContext";
 import { useAuth } from "../context/AuthContext";
+import { useUpdateStatus } from "../hooks/useUpdateStatus";
 import { useMemoryEnabled } from "../hooks/useMemoryEnabled";
 import { fileSourcePaths, isFilesPath, useFileSources } from "../lib/fileSources";
 import { useQuery } from "@tanstack/react-query";
@@ -213,18 +214,7 @@ export default function Sidebar() {
   const { sources: fileSources } = useFileSources(activeCaseId);
   const filePaths = fileSourcePaths(activeCaseId);
   const filesTarget = fileSources.browse ? filePaths.browse : fileSources.listing ? filePaths.listing : fileSources.changes ? filePaths.changes : undefined;
-  // Administrators see a dot on System when the branch the instance follows has new commits. The
-  // backend asks GitHub at most every few hours; this only reads its stored answer.
-  const updateQuery = useQuery({
-    queryKey: ["system-update-status"],
-    queryFn: api.getUpdateStatus,
-    enabled: Boolean(user?.is_admin),
-    staleTime: 30 * 60_000,
-    refetchInterval: 60 * 60_000,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-  const updateAvailable = updateQuery.data?.state === "update_available";
+  const { updateAvailable, status: updateStatus } = useUpdateStatus();
   const memoryEnabled = useMemoryEnabled();
   // Views that exist only for some evidence (Memory, Execution Stories, Linux Authentication) are
   // listed once the registry says the case has that evidence; if the registry cannot be read,
@@ -284,10 +274,13 @@ export default function Sidebar() {
               }`
             }
           >
-            <Settings2 size={16} />
+            <span className="relative">
+              <Settings2 size={16} />
+              {updateAvailable ? <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-accent" aria-hidden="true" /> : null}
+            </span>
             System
             {updateAvailable ? (
-              <span className="ml-auto rounded-full bg-accent/15 px-2 py-0.5 text-[11px] text-accent" data-testid="sidebar-update-available" title={`${updateQuery.data?.commits_behind ?? ""} new commits on ${updateQuery.data?.branch ?? "main"}`}>
+              <span className="ml-auto rounded-full bg-accent/15 px-2 py-0.5 text-[11px] text-accent" data-testid="sidebar-update-available" title={`${updateStatus?.commits_behind ?? ""} new commits on ${updateStatus?.branch ?? "main"}`}>
                 Update
               </span>
             ) : null}

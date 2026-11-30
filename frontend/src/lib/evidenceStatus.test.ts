@@ -59,6 +59,40 @@ describe("deriveEvidenceView", () => {
     expect(view.state).toBe("stalled");
   });
 
+  it("keeps processing through a long artifact while the queue says the worker is alive", () => {
+    const view = deriveEvidenceView({
+      evidence: evidence({ ingest_status: "processing", worker_job_status: "started", worker_heartbeat_at: "2026-01-10T11:59:30Z" }),
+      runs: [run({ heartbeat_at: "2026-01-10T11:30:00Z" })],
+      plan: undefined,
+      indexedDocs: 0,
+      nowMs: NOW,
+    });
+    expect(view.state).toBe("processing");
+  });
+
+  it("is stalled when the worker heartbeat is old too, and reports the latest sign of life", () => {
+    const view = deriveEvidenceView({
+      evidence: evidence({ ingest_status: "processing", worker_job_status: "started", worker_heartbeat_at: "2026-01-10T11:40:00Z" }),
+      runs: [run({ heartbeat_at: "2026-01-10T11:30:00Z" })],
+      plan: undefined,
+      indexedDocs: 0,
+      nowMs: NOW,
+    });
+    expect(view.state).toBe("stalled");
+    expect(view.heartbeatAt).toBe("2026-01-10T11:40:00Z");
+  });
+
+  it("is not stalled while the job still waits in the queue", () => {
+    const view = deriveEvidenceView({
+      evidence: evidence({ ingest_status: "processing", worker_job_status: "queued" }, { heartbeat_at: "2026-01-10T10:00:00Z" }),
+      runs: [],
+      plan: undefined,
+      indexedDocs: 0,
+      nowMs: NOW,
+    });
+    expect(view.state).toBe("processing");
+  });
+
   it("asks for a selection when discovery found candidates and nothing runs", () => {
     const view = deriveEvidenceView({
       evidence: evidence({ ingest_status: "processing" }, { current_phase: "waiting_selection", velociraptor_discovery: { candidates: [{ id: "c1" }] } }),
