@@ -31,7 +31,8 @@ were built from.
   check worked, its answer stays.
 - **Which commit runs**: `scripts/setup.sh` (and so `upgrade.sh`) passes `git rev-parse HEAD` to the
   image build, and the backend image keeps it in `/app/.kairon-commit`. Images built another way do
-  not know their commit; the page then says so, and the next `./scripts/upgrade.sh` records it.
+  not know their commit; the page then says so and offers the update (with the host agent, **Update
+  now**), which rebuilds the images and records it.
   A running commit that GitHub does not have (local commits not pushed) cannot be compared.
 - **Turning it off**: **Instance settings > Check for updates** (applies at once), or
   `UPDATE_CHECK_ENABLED=false` in `.env`.
@@ -105,9 +106,14 @@ when installed as root).
     builds (several minutes).
 - **When it refuses**: while any job is queued or running in Kairon's queues (ingest, retries,
   rules, memory, symbols), since a restart, upgrade or memory switch would kill it; when the running jobs cannot be
-  checked; for an upgrade, when the Kairon directory has local changes; and while another request is
-  waiting or running. The backend checks before accepting the request and the agent checks again
-  before acting.
+  checked; for an upgrade, when the Kairon directory has local changes or git cannot read it; and
+  while another request is waiting or running. The backend checks before accepting the request and
+  the agent checks again before acting. An update whose `git pull` fails, or after which the
+  commit cannot be read, ends as failed (by hand, `upgrade.sh` warns and goes on with the local code).
+- **Running as root** (a systemd system unit, or `setup.sh` run with `sudo`): git always runs as the
+  user who owns the Kairon directory, since git refuses root in someone else's checkout, and any file
+  root left there (outside `data/` and `agent/`) is given back to that user first, so the owner's own
+  `git pull` keeps working.
 - **How it talks to Kairon**: through files in `./agent/` (requests, status, logs and a heartbeat),
   mounted by the backend only, at `/app/agent`: the workers, which read untrusted evidence, cannot ask
   for anything. A request names an action and services from fixed lists; the agent rejects anything

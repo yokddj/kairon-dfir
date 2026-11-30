@@ -13,6 +13,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 # is fully isolated from the real repo.
 mkdir -p "$TMPDIR/scripts"
 cp "$SCRIPT_DIR/setup.sh" "$SCRIPT_DIR/prepare_memory_storage_permissions.sh" "$TMPDIR/scripts/"
+cp -R "$SCRIPT_DIR/lib" "$TMPDIR/scripts/"
 SETUP_SH="$TMPDIR/scripts/setup.sh"
 
 pass=0
@@ -123,6 +124,7 @@ fi
 memdir="$TMPDIR/memtoggle"
 mkdir -p "$memdir/scripts"
 cp "$SCRIPT_DIR/setup.sh" "$memdir/scripts/"
+cp -R "$SCRIPT_DIR/lib" "$memdir/scripts/"
 printf 'KAIRON_SESSION_SECRET=keep-me\nKAIRON_ENABLE_MEMORY=false\nMEMORY_ANALYSIS_ENABLED=false\nOTHER=1\n' > "$memdir/.env"
 chmod 600 "$memdir/.env"
 bash "$memdir/scripts/setup.sh" --set-memory on --no-build --no-start > "$memdir/on.txt" 2>&1 || true

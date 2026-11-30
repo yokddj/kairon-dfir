@@ -152,11 +152,13 @@ describe("UpdatesSection", () => {
     expect(await screen.findByText("1 new commit on main")).toBeInTheDocument();
   });
 
-  it("offers no check when the build does not know its commit", async () => {
+  it("offers an update instead of a check when the build does not know its commit", async () => {
     getUpdateStatusMock.mockResolvedValue({ enabled: true, repository: "example/kairon", branch: "main", running_commit: null, interval_hours: 6, state: "unknown_commit" });
+    getHostAgentMock.mockResolvedValue({ available: true, active_jobs: { total: 0, queues: {} }, requests: [] });
     renderWithClient(<UpdatesSection />);
     expect(await screen.findByTestId("update-summary")).toHaveTextContent("does not record its commit");
     expect(screen.queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Update now" })).toBeEnabled();
   });
 });
 

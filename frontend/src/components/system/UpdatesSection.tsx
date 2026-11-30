@@ -39,7 +39,9 @@ function Summary({ status }: { status: UpdateStatus }) {
       return (
         <>
           <h3 className="mt-2 text-lg font-semibold" data-testid="update-summary">This build does not record its commit</h3>
-          <p className="mt-2 text-sm text-muted">It was built outside scripts/setup.sh. The next ./scripts/upgrade.sh records it.</p>
+          <p className="mt-2 text-sm text-muted">
+            Kairon cannot tell which version is running, so it cannot compare it with GitHub. Updating rebuilds it and records the commit.
+          </p>
         </>
       );
     case "not_configured":
@@ -110,46 +112,46 @@ export default function UpdatesSection() {
       </div>
 
       {status.state === "update_available" ? (
-        <>
-          <div className="rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
-            <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">What changed</p>
-            <ul className="mt-3 space-y-2 text-sm" data-testid="update-commits">
-              {(status.commits ?? []).map((commit) => (
-                <li key={commit.sha} className="flex gap-3">
-                  <span className="font-mono text-xs text-slate-400">{commit.sha.slice(0, 8)}</span>
-                  <span className="text-ink">{commit.title}</span>
-                </li>
-              ))}
-            </ul>
-            {(status.commits_behind ?? 0) > (status.commits?.length ?? 0) ? (
-              <p className="mt-3 text-xs text-slate-400">Only the latest commits are listed, merge commits left out.</p>
-            ) : null}
-            {status.compare_url ? (
-              <a href={status.compare_url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm text-accent hover:underline">
-                See every change on GitHub
-              </a>
-            ) : null}
-          </div>
-          <div className="rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
-            <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">How to update</p>
-            {agent.data?.available ? (
-              <>
-                <p className="mt-2 text-sm text-muted">The host agent backs up the database, then pulls, rebuilds and restarts Kairon. Cases and evidence are kept.</p>
-                <AgentActionButton
-                  label="Update now"
-                  confirmText="Kairon will be unavailable for a few minutes while it rebuilds and restarts. This page reconnects by itself."
-                  payload={{ action: "upgrade" }}
-                />
-              </>
-            ) : (
-              <>
-                <p className="mt-2 text-sm text-muted">On the server, from the Kairon DFIR directory: back up the database, then upgrade (pull, rebuild and restart; cases and evidence are kept).</p>
-                <pre className="mt-3 overflow-x-auto rounded-xl bg-abyss/90 p-3 text-sm text-slate-200">{"./scripts/dfir-backup.sh --db-only\n./scripts/upgrade.sh"}</pre>
-                <p className="mt-2 text-xs text-slate-400">To update from this page instead, enable the host agent on the server: ./scripts/host-agent.sh enable</p>
-              </>
-            )}
-          </div>
-        </>
+        <div className="rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
+          <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">What changed</p>
+          <ul className="mt-3 space-y-2 text-sm" data-testid="update-commits">
+            {(status.commits ?? []).map((commit) => (
+              <li key={commit.sha} className="flex gap-3">
+                <span className="font-mono text-xs text-slate-400">{commit.sha.slice(0, 8)}</span>
+                <span className="text-ink">{commit.title}</span>
+              </li>
+            ))}
+          </ul>
+          {(status.commits_behind ?? 0) > (status.commits?.length ?? 0) ? (
+            <p className="mt-3 text-xs text-slate-400">Only the latest commits are listed, merge commits left out.</p>
+          ) : null}
+          {status.compare_url ? (
+            <a href={status.compare_url} target="_blank" rel="noreferrer" className="mt-3 inline-block text-sm text-accent hover:underline">
+              See every change on GitHub
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+      {status.state === "update_available" || status.state === "unknown_commit" ? (
+        <div className="rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
+          <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">How to update</p>
+          {agent.data?.available ? (
+            <>
+              <p className="mt-2 text-sm text-muted">The host agent backs up the database, then pulls, rebuilds and restarts Kairon. Cases and evidence are kept.</p>
+              <AgentActionButton
+                label="Update now"
+                confirmText="Kairon will be unavailable for a few minutes while it rebuilds and restarts. This page reconnects by itself."
+                payload={{ action: "upgrade" }}
+              />
+            </>
+          ) : (
+            <>
+              <p className="mt-2 text-sm text-muted">On the server, from the Kairon DFIR directory: back up the database, then upgrade (pull, rebuild and restart; cases and evidence are kept).</p>
+              <pre className="mt-3 overflow-x-auto rounded-xl bg-abyss/90 p-3 text-sm text-slate-200">{"./scripts/dfir-backup.sh --db-only\n./scripts/upgrade.sh"}</pre>
+              <p className="mt-2 text-xs text-slate-400">To update from this page instead, enable the host agent on the server: ./scripts/host-agent.sh enable</p>
+            </>
+          )}
+        </div>
       ) : null}
       {upgrade ? (
         <div className="rounded-3xl border border-line bg-panel/70 p-5 shadow-panel">
