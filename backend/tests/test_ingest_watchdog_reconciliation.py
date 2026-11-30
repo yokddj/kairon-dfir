@@ -122,6 +122,39 @@ def test_maybe_reconcile_stale_ingest_leaves_alive_job_alone(monkeypatch: pytest
     assert evidence.ingest_status == IngestStatus.processing
 
 
+def test_maybe_reconcile_stale_ingest_exposes_worker_liveness_for_a_long_artifact(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.schemas.evidence import EvidenceRead
+
+    db = _make_db()
+    evidence = _make_stuck_evidence(db, heartbeat_age_seconds=STALE_INGEST_HEARTBEAT_SECONDS + 60)
+    rq_heartbeat = datetime.now(UTC).replace(microsecond=0).isoformat()
+    monkeypatch.setattr(
+        "app.services.job_watchdog._find_ingest_job",
+        lambda _evidence_id: {"exists": True, "status": "started", "job_id": "job-1", "last_heartbeat": rq_heartbeat},
+    )
+
+    assert maybe_reconcile_stale_ingest(db, evidence) is False
+    payload = EvidenceRead.model_validate(evidence)
+
+    assert payload.worker_job_status == "started"
+    assert payload.worker_heartbeat_at == rq_heartbeat
+
+
+def test_maybe_reconcile_stale_ingest_skips_the_queue_lookup_while_progress_is_recent(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.schemas.evidence import EvidenceRead
+
+    db = _make_db()
+    evidence = _make_stuck_evidence(db, heartbeat_age_seconds=30)
+
+    def fail(_evidence_id):
+        raise AssertionError("the queue should not be scanned while progress is recent")
+
+    monkeypatch.setattr("app.services.job_watchdog._find_ingest_job", fail)
+
+    assert maybe_reconcile_stale_ingest(db, evidence) is False
+    assert EvidenceRead.model_validate(evidence).worker_job_status is None
+
+
 def test_reconcile_stale_ingests_sweeps_multiple_evidences(monkeypatch: pytest.MonkeyPatch) -> None:
     db = _make_db()
     stuck = _make_stuck_evidence(db, heartbeat_age_seconds=STALE_INGEST_HEARTBEAT_SECONDS + 60)

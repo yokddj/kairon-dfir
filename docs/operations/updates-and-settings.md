@@ -17,8 +17,8 @@ were built from.
 - **What it sends**: one request to GitHub's public API,
   `GET https://api.github.com/repos/<UPDATE_CHECK_REPOSITORY>/compare/<running commit>...<UPDATE_CHECK_BRANCH>`,
   with the user agent `kairon-dfir-update-check`. Nothing else about the instance goes out.
-- **What it shows**: when there are new commits, **System** in the side menu carries an **Update**
-  mark, and the page lists the new commits (newest first, merge commits left out), links to the full
+- **What it shows**: when there are new commits, administrators see **Update available** in the top
+  bar of every page and a dot and an **Update** mark on **System** in the side menu; the page lists the new commits (newest first, merge commits left out), links to the full
   comparison on GitHub and gives the commands to run on the server:
 
   ```bash

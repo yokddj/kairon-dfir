@@ -97,6 +97,10 @@ class EvidenceRead(BaseModel):
     processed_at: datetime | None
     # Whether the original file or folder is still on disk; None when there is no path to check.
     source_available: bool | None = None
+    # Only on the evidence detail route, when the progress heartbeat is old: the ingest job's state in
+    # RQ ("started"/"queued") and RQ's own heartbeat for it, so a long artifact is not shown as stalled.
+    worker_job_status: str | None = None
+    worker_heartbeat_at: str | None = None
 
     model_config = {"from_attributes": True}
 

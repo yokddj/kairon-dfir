@@ -116,12 +116,18 @@ export function deriveEvidenceView({
   // single artifacts runs on a completed evidence, so it counts on its own).
   const activeRun =
     runs.slice(0, 3).find((run) => isActiveRun(run) && (ingestActive || planActive || run.run_type === "artifact_retry")) ?? null;
-  const heartbeatAt =
+  const progressAt =
     activeRun?.tail_last_progress_at || activeRun?.heartbeat_at || (typeof metadata.heartbeat_at === "string" ? metadata.heartbeat_at : null);
+  // A long artifact reports no progress for a while; RQ's own heartbeat for the job (sent by the
+  // backend once progress is old) says the worker is still on it.
+  const workerAt = evidence?.worker_heartbeat_at ?? null;
+  const heartbeatAt = Number.isFinite(parseUtc(workerAt)) && !(parseUtc(workerAt) <= parseUtc(progressAt)) ? workerAt : progressAt;
 
   if (activeRun || planActive || (ingestActive && !waitingForSelection && plan?.state !== "planned_not_started")) {
     const heartbeatMs = parseUtc(heartbeatAt);
-    const stale = Number.isFinite(heartbeatMs) && nowMs - heartbeatMs > HEARTBEAT_STALE_MS;
+    // A job still waiting in the queue is not stalled, however old its last progress is.
+    const queued = evidence?.worker_job_status === "queued";
+    const stale = !queued && Number.isFinite(heartbeatMs) && nowMs - heartbeatMs > HEARTBEAT_STALE_MS;
     return { state: stale ? "stalled" : "processing", activeRun, heartbeatAt };
   }
   if (waitingForSelection) return { state: "needs_selection", activeRun: null, heartbeatAt };
