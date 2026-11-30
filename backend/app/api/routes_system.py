@@ -454,9 +454,17 @@ def get_host_agent(_admin: None = Depends(require_settings_admin)) -> dict:
     return state()
 
 
+@router.get("/api/admin/memory-module")
+def get_memory_module(_admin: None = Depends(require_settings_admin)) -> dict:
+    from app.services.host_agent import memory_module
+
+    return memory_module()
+
+
 @router.post("/api/admin/host-agent/requests", status_code=202)
 def post_host_agent_request(payload: dict, db: Session = Depends(get_db), actor: str = Depends(settings_admin_name)) -> dict:
-    """{"action": "restart", "services": [...]} or {"action": "upgrade"}: carried out by the host agent."""
+    """{"action": "restart", "services": [...]}, {"action": "upgrade"} or {"action": "memory", "memory": "on"|"off"}:
+    carried out by the host agent."""
     from app.core.activity import log_activity
     from app.services.host_agent import HostAgentError, create_request
 
@@ -464,15 +472,18 @@ def post_host_agent_request(payload: dict, db: Session = Depends(get_db), actor:
     services = payload.get("services")
     if services is not None and not (isinstance(services, list) and all(isinstance(item, str) for item in services)):
         raise HTTPException(status_code=400, detail="services must be a list of names")
+    memory = payload.get("memory")
+    if memory is not None and not isinstance(memory, str):
+        raise HTTPException(status_code=400, detail="memory must be on or off")
     try:
-        request = create_request(action, services, actor)
+        request = create_request(action, services, actor, memory=memory)
     except HostAgentError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     log_activity(
         db,
         activity_type=f"host_agent_{action}_requested",
-        title="Upgrade requested" if action == "upgrade" else "Restart requested",
-        message=f"{action} {' '.join(request.get('services') or [])}".strip() + f" (request {request['id']})",
+        title={"upgrade": "Upgrade requested", "memory": f"Memory analysis {memory} requested"}.get(action, "Restart requested"),
+        message=" ".join([action, *(request.get("services") or []), request.get("memory") or ""]).strip() + f" (request {request['id']})",
         actor=actor,
         metadata={"request_id": request["id"]},
     )

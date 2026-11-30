@@ -5674,8 +5674,10 @@ export type InstanceSettingsResponse = {
 
 export type HostAgentRequest = {
   id: string;
-  action: "restart" | "upgrade" | null;
+  action: "restart" | "upgrade" | "memory" | null;
   services: string[];
+  /** Memory requests only: "on" or "off". */
+  memory?: "on" | "off" | null;
   requested_by?: string | null;
   requested_at?: string | null;
   state: "queued" | "running" | "done" | "failed" | "refused" | string;
@@ -5693,6 +5695,13 @@ export type HostAgentState = {
   busy?: string | null;
   active_jobs: { total: number; queues: Record<string, number> } | null;
   requests: HostAgentRequest[];
+};
+
+export type MemoryModuleState = {
+  enabled: boolean;
+  /** Whether a memory worker listens on the memory queue; null when the queue could not be read. */
+  worker_online: boolean | null;
+  queue: string;
 };
 
 export type SystemVersionInfo = {
@@ -9203,7 +9212,8 @@ export const api = {
   getUpdateStatus: () => request<UpdateStatus>("/system/update-status"),
   checkForUpdates: () => request<UpdateStatus>("/system/update-status/check", { method: "POST" }),
   getHostAgent: () => request<HostAgentState>("/admin/host-agent"),
-  requestHostAgentAction: (payload: { action: "restart" | "upgrade"; services?: string[] }) =>
+  getMemoryModule: () => request<MemoryModuleState>("/admin/memory-module"),
+  requestHostAgentAction: (payload: { action: "restart" | "upgrade" | "memory"; services?: string[]; memory?: "on" | "off" }) =>
     request<HostAgentRequest>("/admin/host-agent/requests", { method: "POST", body: JSON.stringify(payload) }),
   getInstanceSettings: () => request<InstanceSettingsResponse>("/admin/instance-settings"),
   updateInstanceSettings: (settings: Record<string, InstanceSettingValue | null>) =>

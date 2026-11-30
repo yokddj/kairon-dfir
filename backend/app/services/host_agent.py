@@ -23,7 +23,8 @@ from typing import Any
 
 AGENT_DIR = Path(os.getenv("KAIRON_AGENT_DIR", "/app/agent"))
 HEARTBEAT_MAX_AGE_SECONDS = 30
-ACTIONS = ("restart", "upgrade")
+ACTIONS = ("restart", "upgrade", "memory")
+MEMORY_STATES = ("on", "off")
 SERVICES = ("backend", "worker", "memory-worker")
 LOG_TAIL_LINES = 60
 _ID_RE = re.compile(r"^\d{8}T\d{6}Z-[a-f0-9]{8,32}$")
@@ -130,6 +131,7 @@ def list_requests(limit: int = 5) -> list[dict[str, Any]]:
                 "id": path.stem,
                 "action": request.get("action"),
                 "services": request.get("services", "").split() if request.get("services") else [],
+                "memory": request.get("memory") or None,
                 "requested_by": request.get("requested_by"),
                 "requested_at": request.get("requested_at"),
                 **{key: status.get(key) for key in ("state", "step", "message", "exit_code", "started_at", "finished_at")},
@@ -147,9 +149,13 @@ def state() -> dict[str, Any]:
     return {**agent_alive(), "active_jobs": jobs, "requests": list_requests()}
 
 
-def create_request(action: str, services: list[str] | None, requested_by: str) -> dict[str, Any]:
+def create_request(action: str, services: list[str] | None, requested_by: str, memory: str | None = None) -> dict[str, Any]:
     if action not in ACTIONS:
         raise HostAgentError(f"Unknown action: {action}")
+    if action == "memory" and memory not in MEMORY_STATES:
+        raise HostAgentError("Memory analysis can be turned on or off.")
+    if action != "memory" and memory is not None:
+        raise HostAgentError("Only the memory action takes on or off.")
     chosen: list[str] = []
     if action == "restart":
         chosen = [service for service in SERVICES if service in set(services or [])]
@@ -175,10 +181,34 @@ def create_request(action: str, services: list[str] | None, requested_by: str) -
     lines = [f"id={request_id}", f"action={action}", f"requested_by={safe_actor}", f"requested_at={now.isoformat().replace('+00:00', 'Z')}"]
     if chosen:
         lines.append(f"services={' '.join(chosen)}")
+    if action == "memory":
+        lines.append(f"memory={memory}")
     temporary = requests_dir / f".{request_id}.tmp"
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
     temporary.replace(requests_dir / f"{request_id}.req")
     return next(item for item in list_requests(limit=20) if item["id"] == request_id)
+
+
+def memory_module() -> dict[str, Any]:
+    """Whether memory analysis is on in this deployment, and whether a memory worker is listening.
+
+    ``enabled`` is what .env (or the setup question) decided. ``worker_online`` is None when the
+    queue could not be read, so the page says "unknown" instead of guessing."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    enabled = bool(settings.memory_analysis_enabled)
+    worker_online: bool | None = None
+    try:
+        from redis import Redis
+        from rq import Worker
+
+        connection = Redis.from_url(settings.redis_url, socket_connect_timeout=3, socket_timeout=5)
+        queue = str(settings.memory_queue_name)
+        worker_online = any(queue in {item.name for item in worker.queues} for worker in Worker.all(connection=connection))
+    except Exception:  # noqa: BLE001 - shown as unknown
+        worker_online = None
+    return {"enabled": enabled, "worker_online": worker_online, "queue": str(settings.memory_queue_name)}
 
 
 def main(argv: list[str]) -> int:

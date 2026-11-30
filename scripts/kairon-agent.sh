@@ -3,11 +3,12 @@
 #
 # The containers have no access to Docker on the host, on purpose. Instead the backend writes a
 # request file into ./agent/requests/ (a folder only the backend mounts, at /app/agent), and this
-# agent, running on the host as the user that owns the checkout, carries out one of two fixed
+# agent, running on the host as the user that owns the checkout, carries out one of three fixed
 # actions and writes its progress to ./agent/status/<id>.json and ./agent/logs/<id>.log:
 #
 #   restart  docker compose restart <backend|worker|memory-worker ...>
 #   upgrade  ./scripts/dfir-backup.sh --db-only, then ./scripts/upgrade.sh
+#   memory   ./scripts/dfir-backup.sh --db-only, then ./scripts/setup.sh --set-memory <on|off>
 #
 # Nothing else is ever run: the request names an action and services from those lists, and any
 # other content is rejected. Before acting it checks again that no job is running (the backend
@@ -125,21 +126,50 @@ do_upgrade() {
   fi
 }
 
-# Reads and validates one request file. Sets REQ_ACTION and REQ_SERVICES, or returns 1.
+do_memory() {
+  local id="$1" state="$2" logfile="$LOGS_DIR/$1.log" code
+  write_status "$id" memory running backup "Backing up the database."
+  run_logged "$logfile" keep_awake "$ROOT_DIR/scripts/dfir-backup.sh" --db-only
+  code=$?
+  if [[ $code -ne 0 ]]; then
+    write_status "$id" memory failed backup "The database backup failed; nothing was changed." "$code"
+    return
+  fi
+  if [[ "$state" == on ]]; then
+    write_status "$id" memory running memory "Turning memory analysis on: building the memory worker and restarting Kairon."
+  else
+    write_status "$id" memory running memory "Turning memory analysis off: stopping the memory worker and restarting Kairon."
+  fi
+  KAIRON_AGENT_CHILD=1 run_logged "$logfile" keep_awake bash "$ROOT_DIR/scripts/setup.sh" --set-memory "$state"
+  code=$?
+  if [[ $code -eq 0 ]]; then
+    write_status "$id" memory done memory "Memory analysis is $state." 0
+  else
+    write_status "$id" memory failed memory "setup.sh --set-memory $state failed; see the log." "$code"
+  fi
+}
+
+# Reads and validates one request file. Sets REQ_ACTION, REQ_SERVICES and REQ_MEMORY, or returns 1.
 read_request() {
   local file="$1" key value
-  REQ_ACTION="" REQ_SERVICES=""
+  REQ_ACTION="" REQ_SERVICES="" REQ_MEMORY=""
   while IFS='=' read -r key value || [[ -n "$key" ]]; do
     case "$key" in
       action) REQ_ACTION="$value" ;;
       services) REQ_SERVICES="$value" ;;
+      memory) REQ_MEMORY="$value" ;;
       id|requested_by|requested_at|"") ;;
       *) return 1 ;;
     esac
   done < "$file"
   case "$REQ_ACTION" in
-    upgrade) REQ_SERVICES="" ;;
+    upgrade) [[ -z "$REQ_MEMORY" ]] || return 1; REQ_SERVICES="" ;;
+    memory)
+      [[ -z "$REQ_SERVICES" ]] || return 1
+      case "$REQ_MEMORY" in on|off) ;; *) return 1 ;; esac
+      ;;
     restart)
+      [[ -z "$REQ_MEMORY" ]] || return 1
       [[ -n "$REQ_SERVICES" ]] || return 1
       local service
       for service in $REQ_SERVICES; do
@@ -170,11 +200,12 @@ handle_request() {
     write_status "$id" "$REQ_ACTION" refused checks "$jobs job(s) are queued or running; try again when they finish." 1
     return
   fi
-  log "request $id: $REQ_ACTION $REQ_SERVICES"
+  log "request $id: $REQ_ACTION $REQ_SERVICES$REQ_MEMORY"
   : > "$LOGS_DIR/$id.log"
   case "$REQ_ACTION" in
     restart) do_restart "$id" "$REQ_SERVICES" ;;
     upgrade) do_upgrade "$id" ;;
+    memory) do_memory "$id" "$REQ_MEMORY" ;;
   esac
 }
 

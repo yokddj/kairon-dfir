@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type InstanceSettingEntry, type InstanceSettingValue, type InstanceSettingsResponse } from "../../api/client";
 import { AgentActionButton, AgentRequestStatus, latestRequest, useHostAgent } from "./HostAgent";
+import MemoryModuleCard from "./MemoryModuleCard";
 import { UPDATE_STATUS_QUERY_KEY, recentRequest } from "./UpdatesSection";
 
 const QUERY_KEY = ["admin-instance-settings"];
@@ -146,6 +147,8 @@ export default function InstanceSettingsSection() {
           Settings that used to be changed in .env. A value saved here takes precedence over .env and applies when the listed services restart, unless it says it applies at once. "Use .env" removes the saved value.
         </p>
       </div>
+
+      <MemoryModuleCard />
 
       {data.restart_command ? (
         <div className="rounded-3xl border border-amber/40 bg-amber/10 p-5 shadow-panel" data-testid="instance-settings-restart">

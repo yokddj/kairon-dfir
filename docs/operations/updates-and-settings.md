@@ -91,14 +91,20 @@ when installed as root).
   memory analysis (`--host-agent` without prompts) and keeps the answer in `.env`
   (`KAIRON_HOST_AGENT`); `upgrade.sh` installs or removes the agent as it says. On an existing
   installation: `./scripts/host-agent.sh enable` (or `disable`, `status`).
-- **What it does**: only two actions, chosen in the UI:
+- **What it does**: only three actions, chosen in the UI:
   - **Update now** (System > Updates): `./scripts/dfir-backup.sh --db-only`, then
     `./scripts/upgrade.sh`. Kairon is unavailable for a few minutes; the page reconnects and shows
     the result and the log. On macOS the Mac is kept awake meanwhile (`caffeinate`).
   - **Restart now** (System > Instance settings, when saved settings wait for a restart):
     `docker compose restart` of backend, worker and memory-worker as needed.
+  - **Turn memory analysis on / off** (System > Instance settings, *Memory analysis*):
+    `./scripts/dfir-backup.sh --db-only`, then `./scripts/setup.sh --set-memory on|off`, which sets
+    the memory keys in `.env` (as answering the setup question would), builds and starts the
+    memory worker or stops and removes it, and recreates the other services so they read the new
+    `.env`. No code is pulled. Turning it on downloads Volatility 3 and MemProcFS while the image
+    builds (several minutes).
 - **When it refuses**: while any job is queued or running in Kairon's queues (ingest, retries,
-  rules, memory, symbols), since a restart or upgrade would kill it; when the running jobs cannot be
+  rules, memory, symbols), since a restart, upgrade or memory switch would kill it; when the running jobs cannot be
   checked; for an upgrade, when the Kairon directory has local changes; and while another request is
   waiting or running. The backend checks before accepting the request and the agent checks again
   before acting.
@@ -108,6 +114,9 @@ when installed as root).
   else. Every request is written to the activity log with who made it.
 - The buttons appear only while the agent's heartbeat is recent; without the agent the pages show the
   commands to run instead.
+- **Memory analysis state**: the *Memory analysis* card of System > Instance settings says whether
+  it is on and, when on, warns if no memory worker listens on the memory queue (analyses would wait).
+  By hand: `./scripts/setup.sh --set-memory on` (or `off`) from the Kairon directory.
 - Validated on macOS (launchd). On Linux the systemd units are written by `host-agent.sh`; with a
   user unit, run `sudo loginctl enable-linger <user>` so it keeps running after logout.
 

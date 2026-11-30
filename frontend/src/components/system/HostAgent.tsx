@@ -20,7 +20,7 @@ export function useHostAgent() {
   });
 }
 
-export function latestRequest(state: HostAgentState | undefined, action: "restart" | "upgrade") {
+export function latestRequest(state: HostAgentState | undefined, action: "restart" | "upgrade" | "memory") {
   return state?.requests.find((item) => item.action === action);
 }
 
@@ -69,7 +69,7 @@ export function AgentActionButton({
 }: {
   label: string;
   confirmText: string;
-  payload: { action: "restart" | "upgrade"; services?: string[] };
+  payload: { action: "restart" | "upgrade" | "memory"; services?: string[]; memory?: "on" | "off" };
   onRequested?: () => void;
 }) {
   const queryClient = useQueryClient();
