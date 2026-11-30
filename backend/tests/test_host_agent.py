@@ -270,3 +270,25 @@ def test_memory_module_reports_the_setting_and_unknown_worker(client, monkeypatc
     assert body["enabled"] is True and body["worker_online"] is None
     monkeypatch.setattr(settings, "memory_analysis_enabled", False)
     assert http.get("/api/admin/memory-module").json()["enabled"] is False
+
+
+def test_agent_reloads_itself_when_its_script_changes_while_idle(fake_host, tmp_path) -> None:
+    script = fake_host.agent.parent / "scripts" / "kairon-agent.sh"
+    log_file = tmp_path / "agent.log"
+    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", "FAKE_CALLS": str(fake_host.calls), "FAKE_JOBS": str(fake_host.jobs), "KAIRON_AGENT_POLL_SECONDS": "0.1"}
+    with log_file.open("w") as output:
+        process = subprocess.Popen(["bash", str(script)], env=env, stdout=output, stderr=subprocess.STDOUT)
+    try:
+        deadline = time.time() + 10
+        while time.time() < deadline and "started" not in log_file.read_text():
+            time.sleep(0.1)
+        with script.open("a") as handle:
+            handle.write("\n# changed by an upgrade\n")
+        while time.time() < deadline and log_file.read_text().count("started for") < 2:
+            time.sleep(0.1)
+        text = log_file.read_text()
+        assert "agent script changed" in text
+        assert text.count("started for") == 2
+    finally:
+        process.kill()
+        process.wait(timeout=5)
