@@ -1,13 +1,17 @@
 import errno
 import json
 import logging
+import lzma
 import os
+import posixpath
 import re
 from datetime import datetime, timezone
 import shutil
 import struct
 import subprocess
+import tarfile
 import tempfile
+import time
 import zipfile
 import zlib
 from collections.abc import Callable
@@ -43,6 +47,18 @@ SEVEN_ZIP_ARCHIVE_SUFFIXES: tuple[tuple[str, ...], ...] = (
     (".tar", ".bz2"),
     (".tar", ".xz"),
 )
+
+# Tar archives are read with Python's tarfile, not 7-Zip (see _extract_tar).
+TAR_ARCHIVE_SUFFIXES: tuple[tuple[str, ...], ...] = (
+    (".tar",),
+    (".tgz",),
+    (".tbz2",),
+    (".txz",),
+    (".tar", ".gz"),
+    (".tar", ".bz2"),
+    (".tar", ".xz"),
+)
+
 
 class ArchiveExtractionError(RuntimeError):
     """A classified archive extraction failure.
@@ -685,6 +701,236 @@ def _extract_seven_zip(source: Path, dest_dir: Path, progress_cb: Callable[[dict
         _raise_classified(_classify_seven_zip_failure(exc, source), source, exc)
 
 
+def _is_tar_archive(path: Path) -> bool:
+    return any(_matches_suffix_parts(path, suffix_parts) for suffix_parts in TAR_ARCHIVE_SUFFIXES)
+
+
+class _NotATar(Exception):
+    """The file does not start like a tar (a .tar.gz that is only gzip): left to 7-Zip."""
+
+
+class _TarReadError(Exception):
+    """Reading the archive failed (cut short or damaged), as opposed to writing a file."""
+
+
+class _EndAwareTarInfo(tarfile.TarInfo):
+    """Records on the archive whether it ended with tar's end-of-archive block. tarfile stops
+    without an error when the data runs out at a header (an archive cut short there), so this is
+    the only way to tell that from a complete archive."""
+
+    @classmethod
+    def fromtarfile(cls, archive):  # type: ignore[override]
+        try:
+            return super().fromtarfile(archive)
+        except tarfile.EOFHeaderError:
+            archive.kairon_reached_end = True
+            raise
+
+
+_TAR_READ_ERRORS = (tarfile.ReadError, tarfile.CompressionError, EOFError, zlib.error, lzma.LZMAError, _TarReadError)
+
+
+_TAR_PROGRESS_SECONDS = 0.5
+_TAR_LINK_PASSES = 8
+
+
+def _tar_relative(name: str) -> str | None:
+    """A member's path inside the destination, or None when it is absolute or climbs out."""
+    normalized = posixpath.normpath(name)
+    if name.startswith("/") or normalized in ("", ".") or normalized == ".." or normalized.startswith("../"):
+        return None
+    return normalized
+
+
+def _tar_link_target(relative: str, linkname: str) -> str | None:
+    """Where a symbolic link inside the archive points, as a path inside the archive; None when it
+    is absolute or leaves the archive."""
+    if not linkname or linkname.startswith("/"):
+        return None
+    return _tar_relative(posixpath.join(posixpath.dirname(relative), linkname))
+
+
+def _extract_tar(source: Path, dest_dir: Path, progress_cb: Callable[[dict], None] | None) -> tuple[list[str], list[dict]]:
+    try:
+        return _extract_tar_members(source, dest_dir, progress_cb)
+    except _NotATar:
+        return _extract_seven_zip(source, dest_dir, progress_cb)
+    except ArchiveExtractionError:
+        raise
+    except ValueError as exc:
+        classified = _classify_limit_exceeded(exc, source) or _classify_seven_zip_failure(exc, source)
+        _raise_classified(classified, source, exc)
+    except Exception as exc:  # noqa: BLE001
+        _raise_classified(_classify_seven_zip_failure(exc, source), source, exc)
+
+
+def _extract_tar_members(source: Path, dest_dir: Path, progress_cb: Callable[[dict], None] | None) -> tuple[list[str], list[dict]]:
+    """Extracts a tar (plain, gzip, bzip2 or xz) member by member, reading it once as a stream.
+
+    7-Zip used to do this, and whether it went well was guessed from its messages: it refuses any
+    symbolic link with ".." in its target, calls the extended headers of macOS's tar a "Headers
+    Error" while silently dropping files, and a combination of both read as a corrupt archive, so a
+    whole UAC collection of a Mac was thrown away. Here each member is decided on its own:
+
+    - regular files are written (empty files and macOS metadata are listed as ignored, as for ZIPs);
+    - symbolic and hard links whose target is a file of the archive get a copy of that file, since
+      parsers read the path (a LaunchAgent can be a link into a framework); a link to anything else
+      (an absolute path, outside the archive, a directory, a missing file) is listed as ignored;
+      no link is ever created on disk;
+    - absolute or ".." paths, devices and FIFOs are listed as ignored;
+    - a file that cannot be written is listed as ignored and the rest goes on (disk full stops it);
+    - an archive cut short keeps what came before the cut, as a truncated ZIP does.
+    """
+    archive_size = source.stat().st_size
+    entries: dict[str, dict] = {}
+    links: list[tuple[str, str, bool, float]] = []
+    files = 0
+    total_bytes = 0
+    last_progress = 0.0
+    cut: dict | None = None
+
+    def ignore(relative: str, reason: str, size: int = 0) -> None:
+        entries[relative] = {"path": relative, "ignored": True, "reason": reason, "size": size, "status": "ignored", "local_path": None}
+
+    with source.open("rb") as handle:
+        try:
+            archive = tarfile.open(fileobj=handle, mode="r|*", encoding="utf-8", errors="replace", tarinfo=_EndAwareTarInfo)
+        except (tarfile.ReadError, tarfile.CompressionError, EOFError, OSError) as exc:
+            raise _NotATar(str(exc)) from exc
+        member_name: str | None = None
+        try:
+            for member in archive:
+                member_name = member.name
+                relative = _tar_relative(member.name)
+                if member.isdir():
+                    continue
+                if relative is None:
+                    ignore(member.name, "unsafe_path")
+                    continue
+                if member.issym() or member.islnk():
+                    # A hard link names an earlier member; a symbolic one, a path relative to itself.
+                    target = _tar_relative(member.linkname) if member.islnk() else _tar_link_target(relative, member.linkname)
+                    links.append((relative, target or "", member.islnk(), float(member.mtime)))
+                    continue
+                if not member.isfile():
+                    ignore(relative, "special_file")
+                    continue
+                ignored, reason = should_ignore_path(Path(relative), size=member.size, is_dir=False)
+                if ignored:
+                    ignore(relative, reason or "ignored", member.size)
+                    continue
+                target_path = _validate_path(dest_dir, relative)
+                source_stream = archive.extractfile(member)
+                if source_stream is None:
+                    ignore(relative, "special_file")
+                    continue
+                try:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    with source_stream, target_path.open("wb") as destination:
+                        _copy_tar_member(source_stream, destination)
+                except OSError as exc:
+                    if _is_disk_space_error(exc):
+                        raise
+                    logger.warning("tar member not written source=%s member=%s error=%s", source.name, relative, exc)
+                    if target_path.is_file():
+                        target_path.unlink()
+                    ignore(relative, "write_failed", member.size)
+                    continue
+                restore_mtime(target_path, float(member.mtime))
+                entries[relative] = {"path": relative, "ignored": False, "reason": None, "size": member.size, "status": "extracted", "local_path": str(target_path)}
+                files += 1
+                total_bytes += member.size
+                if files > settings.backend_max_extracted_files or total_bytes > settings.backend_max_extracted_bytes:
+                    _enforce_limits(list(entries.values()))
+                now = time.monotonic()
+                if progress_cb and now - last_progress >= _TAR_PROGRESS_SECONDS:
+                    last_progress = now
+                    progress_cb({"processed_files": files, "total_files": files, "processed_bytes": handle.tell(), "total_bytes": archive_size, "current_path": relative})
+        except _TAR_READ_ERRORS as exc:
+            if not any(entry["status"] == "extracted" for entry in entries.values()):
+                raise ArchiveExtractionError(
+                    "archive_truncated",
+                    f"{source.name} is incomplete or damaged: nothing could be read before the error. Upload a complete copy.",
+                    detail=f"{type(exc).__name__}: {exc}",
+                ) from exc
+            partial = _tar_relative(member_name or "")
+            if partial and entries.get(partial, {}).get("status") != "extracted":
+                (dest_dir / partial).unlink(missing_ok=True)
+            cut = {"path": partial, "offset": handle.tell(), "reason": f"{type(exc).__name__}: {exc}"}
+            logger.warning("tar cut short, keeping the complete members source=%s detail=%s", source.name, cut["reason"])
+        else:
+            if not getattr(archive, "kairon_reached_end", False):
+                cut = {"path": None, "offset": handle.tell(), "reason": "the archive ends without tar's end-of-archive block"}
+                logger.warning("tar cut short, keeping the complete members source=%s detail=%s", source.name, cut["reason"])
+        finally:
+            archive.close()
+
+    _materialize_tar_links(dest_dir, links, entries)
+    manifest = list(entries.values())
+    if cut is not None:
+        recovered = sum(1 for entry in manifest if entry["status"] == "extracted")
+        manifest.append({
+            "path": cut["path"] or "(end of archive)",
+            "ignored": True,
+            "reason": "archive_truncated",
+            "size": 0,
+            "status": TRUNCATED_STATUS,
+            "local_path": None,
+            "truncation": {"offset": cut["offset"], "archive_size": archive_size, "recovered_files": recovered, "detail": cut["reason"]},
+        })
+    _enforce_limits(manifest)
+    if progress_cb:
+        progress_cb({"processed_files": files, "total_files": files, "processed_bytes": archive_size, "total_bytes": archive_size, "current_path": source.name})
+    extracted = [entry["path"] for entry in manifest if entry["status"] == "extracted"]
+    return extracted, manifest
+
+
+def _copy_tar_member(source_stream, destination) -> None:
+    """Copies one member; a failure to read is the archive's (_TarReadError), one to write is the disk's."""
+    while True:
+        try:
+            chunk = source_stream.read(1024 * 1024)
+        except OSError as exc:  # bz2 reports damaged data as OSError
+            raise _TarReadError(str(exc)) from exc
+        if not chunk:
+            return
+        destination.write(chunk)
+
+
+def _materialize_tar_links(dest_dir: Path, links: list[tuple[str, str, bool, float]], entries: dict[str, dict]) -> None:
+    """Gives each link a copy of the archive file it points to. A link to a link resolves on a later
+    pass; what is still unresolved after a few passes is listed as ignored."""
+    pending = list(links)
+    for _ in range(_TAR_LINK_PASSES):
+        progressed = False
+        remaining = []
+        for relative, target, hard, mtime in pending:
+            if not target:
+                entries[relative] = {"path": relative, "ignored": True, "reason": "unsafe_link_not_followed", "size": 0, "status": "ignored", "local_path": None}
+                continue
+            source_entry = entries.get(target)
+            if source_entry is None or source_entry.get("status") != "extracted":
+                remaining.append((relative, target, hard, mtime))
+                continue
+            try:
+                link_path = _validate_path(dest_dir, relative)
+                link_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(dest_dir / target, link_path)
+            except OSError as exc:
+                if _is_disk_space_error(exc):
+                    raise
+                entries[relative] = {"path": relative, "ignored": True, "reason": "write_failed", "size": 0, "status": "ignored", "local_path": None}
+                continue
+            restore_mtime(link_path, mtime)
+            entries[relative] = {"path": relative, "ignored": False, "reason": None, "size": source_entry["size"], "status": "extracted", "local_path": str(link_path), "link_to": target}
+            progressed = True
+        pending = remaining
+        if not pending or not progressed:
+            break
+    for relative, _target, _hard, _mtime in pending:
+        entries[relative] = {"path": relative, "ignored": True, "reason": "link_target_not_in_archive", "size": 0, "status": "ignored", "local_path": None}
+
+
 def _zip_needs_seven_zip(source: Path) -> bool:
     """Whether this .zip uses a compression method Python cannot read.
 
@@ -761,6 +1007,8 @@ def extract_archive(source: Path, dest_dir: Path, progress_cb: Callable[[dict], 
         extracted, manifest_entries = _extract_seven_zip(source, dest_dir, progress_cb)
     elif suffix == ".zip":
         extracted, manifest_entries = _extract_zip(source, dest_dir, progress_cb)
+    elif _is_tar_archive(source):
+        extracted, manifest_entries = _extract_tar(source, dest_dir, progress_cb)
     elif _is_seven_zip_supported_archive(source):
         extracted, manifest_entries = _extract_seven_zip(source, dest_dir, progress_cb)
     else:

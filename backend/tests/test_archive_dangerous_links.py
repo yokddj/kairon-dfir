@@ -48,7 +48,8 @@ def test_extraction_keeps_everything_but_the_refused_links(tmp_path: Path, monke
         raise _error("ERROR: Dangerous link path was ignored : ./[root]/a/b/link.plist : ../../../x/target.plist\nSub items Errors: 1\n")
 
     monkeypatch.setattr(archive_module.subprocess, "run", fake_run)
-    archive = tmp_path / "collection.tar"
+    # Tars are read with tarfile now (test_tar_extraction.py); 7-Zip still extracts .7z and others.
+    archive = tmp_path / "collection.7z"
     archive.write_bytes(b"")
     extracted, entries = extract_archive(archive, tmp_path / "out")
     assert extracted == ["[root]/a/b/real.txt"]

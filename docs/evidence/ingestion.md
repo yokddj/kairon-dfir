@@ -3,13 +3,36 @@
 ## What Happens When You Upload a File or Folder
 
 1. The evidence is saved to disk.
-2. If it's ZIP/7z, it's extracted. An AD1 logical image is repacked into a ZIP first
+2. If it's an archive (ZIP, 7z, tar...), it's extracted. An AD1 logical image is repacked into a ZIP first
    (see [AD1 logical images](#ad1-logical-images)).
 3. The structure is walked and artifacts are detected.
 4. Each artifact is classified by type and parser.
 5. The normalizer generates common events.
 6. The events are indexed in OpenSearch.
 7. The evidence manifest and platform activity are updated.
+
+## Tar Archives
+
+`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2` and `.tar.xz`/`.txz` (UAC collections, Linux and
+macOS triage) are read once, as a stream, with Python's `tarfile`; every other archive format goes
+through 7-Zip. Each member is decided on its own:
+
+- Regular files are written with the time the archive recorded. Empty files and macOS metadata
+  (`._*` AppleDouble entries, `.DS_Store`) are listed as ignored, as for ZIPs.
+- A symbolic or hard link whose target is a file of the archive gets a copy of that file, since the
+  parsers read the link's path (a LaunchAgent can be a link into a framework). A link to an
+  absolute path, outside the archive, to a directory or to a file the archive does not hold is
+  listed as ignored. No link is created on disk.
+- Absolute or `..` paths, devices and FIFOs are listed as ignored; a file that cannot be written is
+  listed as ignored and the rest goes on (a full disk stops the extraction).
+- An archive cut short, or one that ends without tar's end-of-archive block, keeps every file before
+  the cut, and the evidence warns that the archive is incomplete, as for a truncated ZIP. One that
+  cannot be read at all fails with that reason.
+- A `.tar.gz` that is gzip but not tar is left to 7-Zip.
+
+7-Zip used to extract tars too: it refused every link with `..` in its target, dropped files of
+macOS's tar while reporting a "Headers Error", and the two together read as a corrupt archive, so
+the whole UAC collection of a Mac run by Velociraptor was skipped.
 
 ## AD1 Logical Images
 
