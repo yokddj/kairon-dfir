@@ -3770,6 +3770,19 @@ export type StartupPersistenceItem = {
   raw?: Record<string, unknown>;
 };
 
+export type EvidencePersistenceChecksStatus = {
+  evidence_id: string;
+  source_present: boolean;
+  tool_available: boolean;
+  tool_version: string;
+  status: string;
+  records_indexed: number;
+  finished_at?: string | null;
+  roots: Array<{ root?: string; os?: string; status?: string; findings?: number; error?: string | null }>;
+  not_read: Array<{ root?: string; source?: string; outcome?: string; check_id?: string }>;
+  error?: string | null;
+};
+
 export type PersistenceCheckDetail = {
   check_id?: string;
   technique?: string;
@@ -7674,6 +7687,8 @@ export const api = {
   indexEvidenceRecmdUserActivity: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/recmd-user-activity-index`, { method: "POST", body: JSON.stringify(payload) }),
   indexEvidenceRegistryPersistenceSummary: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/registry-persistence-summary-index`, { method: "POST", body: JSON.stringify(payload) }),
   indexEvidenceDefenderEvtx: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; parser: string; mode: string }>(`/evidences/${evidenceId}/defender-evtx-index`, { method: "POST", body: JSON.stringify(payload) }),
+  getEvidencePersistenceChecks: (evidenceId: string) => request<EvidencePersistenceChecksStatus>(`/evidences/${evidenceId}/persistence-checks`),
+  indexEvidencePersistenceChecks: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/persistence-checks-index`, { method: "POST", body: JSON.stringify(payload) }),
   indexEvidenceSrum: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/srum-index`, { method: "POST", body: JSON.stringify(payload) }),
   rebuildEvidenceCoreEzArtifact: (evidenceId: string, artifactType: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; artifact_type: string; tool: string; backend: string; backend_variant: string }>(`/evidences/${evidenceId}/core-ez-rebuild/${artifactType}`, { method: "POST", body: JSON.stringify(payload) }),
   getProblematicArtifacts: (evidenceId: string) => request<ProblematicArtifactsResponse>(`/evidences/${evidenceId}/problematic-artifacts`),

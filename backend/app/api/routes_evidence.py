@@ -4914,6 +4914,41 @@ def index_evidence_shellbags(evidence_id: str, payload: SrumIndexRequest | None 
     return {"accepted": True, "run_id": run_id, "evidence_id": item.id, "status": "queued", "backend": "sbecmd_csv", "mode": "shellbags"}
 
 
+@router.get("/api/evidences/{evidence_id}/persistence-checks")
+def evidence_persistence_checks_status(evidence_id: str, db: Session = Depends(get_db)) -> dict:
+    """What the Persistence checks row of the evidence page shows: whether the evidence has a
+    Windows or Linux system folder, the last run, and what that run could not read."""
+    from app.ingest.raw_parsers.persistence_sniper import detect_persistence_sniper_backend
+    from app.services.indexing_profiles import persistence_check_sources
+
+    item = db.get(Evidence, evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence not found")
+    metadata = dict(item.metadata_json or {})
+    run = dict(metadata.get("persistence_sniper") or {})
+    status = str(metadata.get("persistence_sniper_status") or "")
+    roots = [dict(root) for root in run.get("roots") or [] if isinstance(root, dict)]
+    not_read = [
+        {"root": root.get("root"), "source": gap.get("source"), "outcome": gap.get("outcome"), "check_id": gap.get("check_id")}
+        for root in roots
+        for gap in root.get("gaps") or []
+        if isinstance(gap, dict) and gap.get("kind") in {"not_read", "check_failed"}
+    ]
+    backend = detect_persistence_sniper_backend()
+    return {
+        "evidence_id": item.id,
+        "source_present": bool(persistence_check_sources(metadata)) or bool(status),
+        "tool_available": bool(backend.get("available")),
+        "tool_version": backend.get("version") or "",
+        "status": status or "not_run",
+        "records_indexed": int(metadata.get("persistence_sniper_records_indexed") or 0),
+        "finished_at": run.get("finished_at"),
+        "roots": [{"root": root.get("root"), "os": root.get("os"), "status": root.get("status"), "findings": root.get("findings"), "error": root.get("error")} for root in roots],
+        "not_read": not_read[:50],
+        "error": run.get("error") if status == "failed" else None,
+    }
+
+
 @router.post("/api/evidences/{evidence_id}/persistence-checks-index")
 def index_evidence_persistence_checks(evidence_id: str, payload: SrumIndexRequest | None = None, db: Session = Depends(get_db)) -> dict:
     item = db.get(Evidence, evidence_id)
