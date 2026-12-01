@@ -9222,16 +9222,23 @@ def index_persistence_sniper_for_evidence(evidence_id: str, force: bool = False)
             archives_used = persistence_sniper.extract_windows_members_from_archives(evidence.case_id, evidence.id)
             if archives_used:
                 roots = persistence_sniper.find_collection_roots(evidence.case_id, evidence.id)
-        if not roots:
-            result = {"run_id": run_id, "status": "no_data", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": backend_name, "backend_version": backend.get("version") or "", "records_indexed": 0, "roots": [], "warnings": ["no_windows_or_linux_system_folder"]}
-            _update_persistence_sniper_metadata(evidence_id, result)
-            return result
         index_name = ensure_case_index(evidence.case_id)
         if existing > 0:
+            # Cleared before looking at the result, so a rerun that finds no system folder (or a
+            # fix that stops treating a folder as one) leaves no findings from the previous run.
             try:
                 get_opensearch_client().delete_by_query(index=index_name, body={"query": _persistence_sniper_docs_query(evidence.case_id, evidence.id)}, params={"refresh": "true", "ignore_unavailable": "true"})
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Could not clear previous PyrsistenceSniper docs for evidence %s: %s", evidence.id, exc)
+        if not roots:
+            stale = db.query(Artifact).filter(Artifact.evidence_id == evidence.id, Artifact.artifact_type == persistence_sniper.ARTIFACT_TYPE, Artifact.parser == backend_name).first()
+            if stale:
+                stale.record_count = 0
+                stale.status = "parsed_empty"
+                db.commit()
+            result = {"run_id": run_id, "status": "no_data", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": backend_name, "backend_version": backend.get("version") or "", "records_indexed": 0, "roots": [], "warnings": ["no_windows_or_linux_system_folder"]}
+            _update_persistence_sniper_metadata(evidence_id, result)
+            return result
         artifact = db.query(Artifact).filter(Artifact.evidence_id == evidence.id, Artifact.artifact_type == persistence_sniper.ARTIFACT_TYPE, Artifact.parser == backend_name).first()
         if not artifact:
             artifact = Artifact(case_id=evidence.case_id, evidence_id=evidence.id, name=persistence_sniper.ARTIFACT_LABEL, artifact_type=persistence_sniper.ARTIFACT_TYPE, source_path="system folders", parser=backend_name, status="processing", record_count=0)

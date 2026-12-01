@@ -275,3 +275,14 @@ def test_status_endpoint_lists_only_what_the_scan_could_not_read(monkeypatch):
 
     assert result["source_present"] is True and result["records_indexed"] == 34
     assert result["not_read"] == [{"root": "staging/C", "source": "DEFAULT", "outcome": "NOT_COLLECTED", "check_id": None}]
+
+
+def test_macos_collection_is_not_scanned_even_through_its_private_etc(evidence_dirs):
+    root, _staging = evidence_dirs
+    mac = root / "extracted" / "uac-mac" / "[root]"
+    (mac / "etc").mkdir(parents=True)
+    (mac / "private" / "etc").mkdir(parents=True)
+    (mac / "private" / "etc" / "passwd").write_text("root:*:0:0::/var/root:/bin/sh\n")
+    (mac / "System" / "Library" / "CoreServices").mkdir(parents=True)
+
+    assert ps.find_collection_roots("case", "evidence") == []
