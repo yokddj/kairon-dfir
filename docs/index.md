@@ -180,6 +180,7 @@ Capabilities are labeled `stable`, `partial`, `experimental`, `planned`, `unsupp
 - [Enriched USB](artifacts/usb.md)
 - [Recycle Bin](artifacts/recycle_bin.md)
 - [Autoruns / ASEP](artifacts/autoruns.md)
+- [Persistence checks (PyrsistenceSniper)](artifacts/persistence_checks.md)
 - [BITS](artifacts/bits.md)
 - [Cloud Sync](artifacts/cloud_sync.md)
 - [Network / WLAN / DNS](artifacts/network.md)

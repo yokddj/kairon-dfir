@@ -41,6 +41,7 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 | Network / DNS / WLAN | partial | CSV, JSON, JSONL, TXT, XML, hosts file | Velociraptor, netsh, ipconfig | Search, Timeline | Many outputs are configuration/context, not events. |
 | Cloud Sync | partial | CSV, JSON, JSONL, LOG, TXT, INI | KAPE, Velociraptor, manual collections | Search, Timeline | Does not prove exfiltration by itself. |
 | WMI | partial | CSV, JSON, JSONL, EVTX, registry rows | Autoruns, Velociraptor, KAPE | Search, Timeline, Detections | Raw WMI repository parsing is incomplete. |
+| Persistence checks | supported | Windows and Linux system folders (collections, disk images) | PyrsistenceSniper (MIT) in its own environment on the worker | Persistence, Search, Timeline | 166 checks; verified signer, hash and change time per finding. See [Persistence checks](persistence_checks.md). |
 | Shellbags | supported | raw hive, CSV | SBECmd (raw `NTUSER.DAT`/`UsrClass.dat` on the Linux worker) and SBECmd output | Search, Timeline | Shell namespace paths mapped to drive and UNC paths. |
 | SRUM | supported | raw `SRUDB.dat`, CSV, JSON, JSONL | native ESE reader (dissect.esedb) and SrumECmd output | Search, Timeline | SrumECmd itself cannot run on Linux; the native reader writes SrumECmd's columns. |
 | Email | experimental | EML, MBOX, Windows Mail store.vol, PST/OST and HxStore.hxd inventory | manual collections, KAPE, Velociraptor | Search | PST/OST and the Windows Mail Hx store (HxStore.hxd) are listed, not parsed. Windows Mail store.vol messages not yet seen on a real store with mail. |
@@ -71,6 +72,7 @@ Quick reference for locating the parser code and recognizing typical input filen
 | Browser | parsed CSV/JSON, raw `History`/`places.sqlite` | `backend/app/ingest/browser/*` |
 | Amcache | `*Amcache*.csv`, `AmcacheParser_Output.csv` | normalizer: `normalize_amcache_row` |
 | Shimcache / AppCompat | `*ShimCache*.csv`, `*AppCompatCache*.csv`, `*RecentFileCache*.csv` | normalizer: `normalize_shimcache_row` |
+| Persistence checks | folder holding `Windows/System32/config` or a Linux `etc/` | `backend/app/ingest/raw_parsers/persistence_sniper.py` |
 | Shellbags | `*_SBECmd_Output.csv`, raw `NTUSER.DAT`/`UsrClass.dat` | `backend/app/ingest/raw_parsers/sbecmd_backend.py`, `backend/app/ingest/shellbags/*` |
 | USB | `setupapi.dev.log`, `*USB*.csv`, `*USBSTOR*.csv`, `*MountedDevices*.csv` | `backend/app/ingest/usb/*` |
 | BITS | `*BITS*.csv/json`, `*bitsadmin*.txt`, `qmgr*.dat`, `qmgr.db` | `backend/app/ingest/bits/*` |

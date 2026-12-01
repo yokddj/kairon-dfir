@@ -65,6 +65,19 @@ RUN set -eux; \
     test -x /opt/unifiedlog/unifiedlog_iterator; \
     rm -f /tmp/unifiedlog.tar.gz
 
+# PyrsistenceSniper (MIT): offline Windows/Linux persistence checks, in its own virtual environment
+# so its dependencies never touch the backend's pinned set. The LOLBAS and GTFOBins lists it uses
+# for the LOLBin column are fetched once here; a build without network still works, with that
+# column empty. Version pinned in backend/pyrsistencesniper.lock and tooling/tooling.lock.yaml.
+ENV PYRSISTENCESNIPER_HOME=/opt/pyrsistencesniper
+COPY backend/pyrsistencesniper.lock /opt/pyrsistencesniper.lock
+RUN python -m venv "${PYRSISTENCESNIPER_HOME}" \
+    && "${PYRSISTENCESNIPER_HOME}/bin/pip" install --no-cache-dir -r /opt/pyrsistencesniper.lock \
+    && mkdir -p "${PYRSISTENCESNIPER_HOME}/cache" \
+    && (XDG_CACHE_HOME="${PYRSISTENCESNIPER_HOME}/cache" "${PYRSISTENCESNIPER_HOME}/bin/python" -I -m pyrsistencesniper --update-lolbins \
+        || echo "PyrsistenceSniper: LOLBin lists not downloaded; the LOLBin column stays empty") \
+    && chmod -R a+rX "${PYRSISTENCESNIPER_HOME}"
+
 # The pinned dependency set first, so a code change does not reinstall every package.
 COPY backend/requirements.lock /app/requirements.lock
 RUN pip install --no-cache-dir -r requirements.lock

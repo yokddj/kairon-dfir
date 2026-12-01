@@ -71,6 +71,7 @@ from app.ingest.raw_parsers.mftecmd_backend import MFTECMD_BACKEND_CSV, detect_m
 from app.ingest.raw_parsers.recmd_backend import RECMD_BACKEND_CSV, USER_ACTIVITY_ARTIFACT_TYPES, detect_recmd_backend, iter_recmd_user_activity_batches
 from app.ingest.raw_parsers.registry_persistence_summary import PARSER_NAME as REGISTRY_PERSISTENCE_PARSER, REGISTRY_ARTIFACT_TYPE as REGISTRY_PERSISTENCE_ARTIFACT_TYPE, detect_registry_persistence_backend, iter_registry_persistence_batches
 from app.ingest.raw_parsers.sbecmd_backend import SBECMD_BACKEND_CSV, detect_sbecmd_backend, iter_sbecmd_batches
+from app.ingest.raw_parsers import persistence_sniper
 from app.ingest.raw_parsers.srumecmd_backend import SRUM_PARSERS, SRUMECMD_BACKEND_CSV, detect_srum_backend, find_srum_databases, iter_srumecmd_batches
 from app.ingest.raw_parsers.evtx_parser import EvtxRawParser
 from app.ingest.eztools.mftecmd import iter_mftecmd_batches
@@ -710,6 +711,16 @@ def enqueue_defender_evtx_index(evidence_id: str, *, force: bool = False) -> str
 def enqueue_srum_index(evidence_id: str, *, force: bool = False) -> str:
     job = ingest_queue.enqueue(
         "app.workers.tasks.index_srum_for_evidence",
+        evidence_id,
+        force,
+        job_timeout=max(int(settings.artifact_retry_job_timeout_seconds or settings.ingest_job_timeout_seconds or 0), 60),
+    )
+    return job.id
+
+
+def enqueue_persistence_sniper_index(evidence_id: str, *, force: bool = False) -> str:
+    job = ingest_queue.enqueue(
+        "app.workers.tasks.index_persistence_sniper_for_evidence",
         evidence_id,
         force,
         job_timeout=max(int(settings.artifact_retry_job_timeout_seconds or settings.ingest_job_timeout_seconds or 0), 60),
@@ -1879,6 +1890,10 @@ _ON_DEMAND_INDEXING_METADATA_RESET: dict[str, Any] = {
     "shellbags_runs": [],
     "shellbags_status": "",
     "shellbags_records_indexed": 0,
+    "persistence_sniper": {},
+    "persistence_sniper_runs": [],
+    "persistence_sniper_status": "",
+    "persistence_sniper_records_indexed": 0,
 }
 
 
@@ -9131,6 +9146,162 @@ def index_shellbags_for_evidence(evidence_id: str, force: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.exception("Shellbags indexing failed for evidence %s", evidence_id)
         _update_shellbags_metadata(evidence_id, {"run_id": run_id, "status": "failed", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": SBECMD_BACKEND_CSV, "error": str(exc)})
+        raise
+    finally:
+        db.close()
+
+
+def _persistence_sniper_docs_query(case_id: str, evidence_id: str) -> dict:
+    return {
+        "bool": {
+            "filter": [
+                {"term": {"case_id": case_id}},
+                {"term": {"evidence_id": evidence_id}},
+                {"term": {"artifact.type": persistence_sniper.ARTIFACT_TYPE}},
+                {"term": {"artifact.parser": persistence_sniper.PARSER_NAME}},
+            ]
+        }
+    }
+
+
+def _persistence_sniper_docs_count(case_id: str, evidence_id: str) -> int:
+    try:
+        return int((count_documents(get_events_index(case_id), _persistence_sniper_docs_query(case_id, evidence_id)).get("count")) or 0)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not count PyrsistenceSniper docs for evidence %s: %s", evidence_id, exc)
+        return 0
+
+
+def _update_persistence_sniper_metadata(evidence_id: str, run: dict) -> None:
+    isolated_db = SessionLocal()
+    try:
+        evidence = isolated_db.get(Evidence, evidence_id)
+        if not evidence:
+            return
+        metadata = dict(evidence.metadata_json or {})
+        runs = [item for item in list(metadata.get("persistence_sniper_runs") or []) if isinstance(item, dict) and str(item.get("run_id") or "") != str(run.get("run_id") or "")]
+        runs.append(run)
+        metadata["persistence_sniper_runs"] = runs[-10:]
+        metadata["persistence_sniper"] = dict(run)
+        metadata["persistence_sniper_status"] = run.get("status") or metadata.get("persistence_sniper_status")
+        metadata["persistence_sniper_records_indexed"] = int(run.get("records_indexed") or 0)
+        if run.get("status") in {"completed", "no_data", "failed", "tooling_missing"}:
+            metadata = close_indexing_plan_job(metadata, step_id="persistence_checks", status=str(run.get("status")))
+        evidence.metadata_json = merge_evidence_metadata(evidence.metadata_json or {}, metadata)
+        isolated_db.commit()
+    finally:
+        isolated_db.close()
+
+
+def index_persistence_sniper_for_evidence(evidence_id: str, force: bool = False) -> dict:
+    """Run PyrsistenceSniper over each Windows or Linux system folder of the evidence and index
+    its findings (app.ingest.raw_parsers.persistence_sniper)."""
+    run_id = f"persistence-sniper-{evidence_id}-{int(time.time())}"
+    started_at = utc_now().isoformat()
+    backend_name = persistence_sniper.PARSER_NAME
+    _update_persistence_sniper_metadata(evidence_id, {"run_id": run_id, "status": "running", "started_at": started_at, "finished_at": None, "backend": backend_name, "records_indexed": 0})
+    db = SessionLocal()
+    try:
+        evidence = db.get(Evidence, evidence_id)
+        if not evidence:
+            raise RuntimeError("Evidence not found")
+        backend = persistence_sniper.detect_persistence_sniper_backend()
+        if not backend.get("available"):
+            result = {"run_id": run_id, "status": "tooling_missing", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": backend_name, "records_indexed": 0, "tooling_missing": True, "error": str(backend.get("error") or "PyrsistenceSniper is not available")}
+            _update_persistence_sniper_metadata(evidence_id, result)
+            return result
+        existing = _persistence_sniper_docs_count(evidence.case_id, evidence.id)
+        if existing > 0 and not force:
+            result = {"run_id": run_id, "status": "completed", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": backend_name, "backend_version": backend.get("version") or "", "records_indexed": existing, "warnings": ["persistence_sniper_already_indexed"]}
+            _update_persistence_sniper_metadata(evidence_id, result)
+            return result
+        started = time.perf_counter()
+        roots = persistence_sniper.find_collection_roots(evidence.case_id, evidence.id)
+        archives_used: list[str] = []
+        if not any(root.os_name == "windows" for root in roots):
+            archives_used = persistence_sniper.extract_windows_members_from_archives(evidence.case_id, evidence.id)
+            if archives_used:
+                roots = persistence_sniper.find_collection_roots(evidence.case_id, evidence.id)
+        if not roots:
+            result = {"run_id": run_id, "status": "no_data", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": backend_name, "backend_version": backend.get("version") or "", "records_indexed": 0, "roots": [], "warnings": ["no_windows_or_linux_system_folder"]}
+            _update_persistence_sniper_metadata(evidence_id, result)
+            return result
+        index_name = ensure_case_index(evidence.case_id)
+        if existing > 0:
+            try:
+                get_opensearch_client().delete_by_query(index=index_name, body={"query": _persistence_sniper_docs_query(evidence.case_id, evidence.id)}, params={"refresh": "true", "ignore_unavailable": "true"})
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not clear previous PyrsistenceSniper docs for evidence %s: %s", evidence.id, exc)
+        artifact = db.query(Artifact).filter(Artifact.evidence_id == evidence.id, Artifact.artifact_type == persistence_sniper.ARTIFACT_TYPE, Artifact.parser == backend_name).first()
+        if not artifact:
+            artifact = Artifact(case_id=evidence.case_id, evidence_id=evidence.id, name=persistence_sniper.ARTIFACT_LABEL, artifact_type=persistence_sniper.ARTIFACT_TYPE, source_path="system folders", parser=backend_name, status="processing", record_count=0)
+            db.add(artifact)
+            db.commit()
+            db.refresh(artifact)
+        else:
+            artifact.status = "processing"
+            db.commit()
+        runtime_settings = load_runtime_settings(db)
+        batch_size = max(int(runtime_settings.get("OPENSEARCH_BULK_DOCS") or settings.opensearch_bulk_docs or 1000), 1)
+        metadata = dict(evidence.metadata_json or {})
+        host = str(metadata.get("provided_host") or evidence.detected_host or "").strip() or None
+        output_dir = build_evidence_root(evidence.case_id, evidence.id) / "derived" / "pyrsistencesniper"
+        root_runs: list[dict] = []
+        errors: list[str] = []
+        for number, root in enumerate(roots, start=1):
+            output_csv = output_dir / f"report-{number}-{root.os_name}.csv"
+            try:
+                scan = persistence_sniper.run_scan(root, output_csv)
+                findings, gaps = persistence_sniper.read_report(output_csv)
+            except Exception as exc:  # noqa: BLE001
+                errors.append(f"{root.label}: {exc}")
+                root_runs.append({"root": root.label, "os": root.os_name, "status": "failed", "error": str(exc)[:800]})
+                continue
+            documents = [
+                persistence_sniper.build_document(case_id=evidence.case_id, evidence_id=evidence.id, artifact_id=artifact.id, root=root, row=row, host=host, tool_version=str(backend.get("version") or ""))
+                for row in findings
+            ]
+            for doc in documents:
+                apply_case_host_identity(db, evidence.case_id, doc)
+            for start in range(0, len(documents), batch_size):
+                bulk_index_events_with_report(
+                    evidence.case_id,
+                    documents[start : start + batch_size],
+                    index=index_name,
+                    refresh=False,
+                    max_bulk_docs=batch_size,
+                    max_bulk_bytes=int(runtime_settings.get("OPENSEARCH_BULK_BYTES") or settings.opensearch_bulk_bytes or 10485760),
+                    apply_host_identity=False,
+                    apply_fingerprint=False,
+                )
+            root_runs.append({"root": root.label, "os": root.os_name, "status": "completed", "findings": len(documents), "incomplete": bool(scan.get("incomplete")), "gaps": gaps[:50]})
+        refresh_index(index_name, raise_on_error=False)
+        indexed = _persistence_sniper_docs_count(evidence.case_id, evidence.id)
+        artifact.record_count = indexed
+        artifact.status = "completed" if indexed else "parsed_empty"
+        db.commit()
+        all_failed = bool(root_runs) and all(item.get("status") == "failed" for item in root_runs)
+        result = {
+            "run_id": run_id,
+            "status": "failed" if all_failed else "completed" if indexed else "no_data",
+            "started_at": started_at,
+            "finished_at": utc_now().isoformat(),
+            "backend": backend_name,
+            "backend_version": backend.get("version") or "",
+            "records_indexed": indexed,
+            "roots": root_runs,
+            "archives_extracted": archives_used,
+            "errors": errors[:20],
+            "elapsed_seconds": round(time.perf_counter() - started, 2),
+            "artifact_id": artifact.id,
+            "warnings": [] if indexed else ["persistence_sniper_no_findings"],
+        }
+        _update_persistence_sniper_metadata(evidence_id, result)
+        log_activity(db, activity_type="persistence_sniper_indexed", title="Persistence checks indexed", message=f"Indexed {indexed} PyrsistenceSniper findings for {evidence.original_filename}", case_id=evidence.case_id, evidence_id=evidence.id, metadata={key: value for key, value in result.items() if key != "roots"})
+        return result
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("PyrsistenceSniper indexing failed for evidence %s", evidence_id)
+        _update_persistence_sniper_metadata(evidence_id, {"run_id": run_id, "status": "failed", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": backend_name, "error": str(exc)[:800]})
         raise
     finally:
         db.close()

@@ -320,7 +320,8 @@ def test_follow_up_steps_start_only_for_sources_the_evidence_holds() -> None:
     assert sorted(step["id"] for step in automatic_follow_up_steps(windows)) == ["defender", "shellbags", "srum", "user_activity"]
 
     # Nothing to read (a Linux collection): nothing started.
-    assert automatic_follow_up_steps(_collection_metadata(["etc/passwd", "var/log/auth.log"], ingest_mode="full_forensic")) == []
+    # A Linux system folder only gets the persistence checks (PyrsistenceSniper reads Linux too).
+    assert [step["id"] for step in automatic_follow_up_steps(_collection_metadata(["etc/passwd", "var/log/auth.log"], ingest_mode="full_forensic"))] == ["persistence_checks"]
 
     # Usable search is chosen to get results fast: follow-ups stay on demand.
     assert automatic_follow_up_steps({**windows, "ingest_mode": "usable_search"}) == []

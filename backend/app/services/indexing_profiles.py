@@ -47,6 +47,19 @@ def user_hive_candidates(metadata: dict[str, Any]) -> list[str]:
     ]
 
 
+_WINDOWS_SYSTEM_HIVE_SUFFIXES = ("windows/system32/config/system", "windows/system32/config/software")
+
+
+def persistence_check_sources(metadata: dict[str, Any]) -> list[str]:
+    """Signs of a Windows or Linux system folder, what PyrsistenceSniper reads. The job itself
+    finds the folder on disk and records "no_data" when the collection has none."""
+    paths = _discovered_source_paths(metadata)
+    found = [path for path in paths if path.endswith(_WINDOWS_SYSTEM_HIVE_SUFFIXES) or path.endswith("etc/passwd") or path.endswith("etc/crontab") or "/etc/systemd/" in f"/{path}"]
+    if not found and (metadata.get("linux_inventory") or metadata.get("linux_collection_summary")):
+        found = ["linux_collection"]
+    return found
+
+
 def normalize_indexing_profile(value: object | None) -> str:
     profile = str(value or "recommended").strip().lower()
     return profile if profile in INDEXING_PROFILES else "recommended"
@@ -232,6 +245,20 @@ def build_indexing_plan(
             )
         )
 
+    if persistence_check_sources(metadata):
+        checks_status = _status(metadata, "persistence_sniper_status")
+        checks_count = int(metadata.get("persistence_sniper_records_indexed") or 0)
+        steps.append(
+            _step(
+                "persistence_checks",
+                "Persistence checks",
+                category="persistence",
+                status="completed" if checks_count > 0 or checks_status in {"completed", "no_data"} else checks_status if checks_status in ACTIVE_STATUSES else "ready",
+                reason="PyrsistenceSniper over the Windows or Linux system folder: 166 persistence checks, signer of the file each one runs, change time from evidence a copy cannot rewrite.",
+                endpoint="persistence-checks-index",
+            )
+        )
+
     steps.append(_step("motw", "MOTW / Zone.Identifier", category="downloaded_files", status="derived", reason="Derived from indexed MFT ADS and Sysmon Event ID 15; no separate parser run is required."))
     steps.append(_step("startup_persistence", "Startup & Persistence", category="derived", status="derived", reason="Derived view from scheduled tasks, services, registry events, Defender config and command evidence."))
 
@@ -245,7 +272,7 @@ def build_indexing_plan(
 
     if profile_name == "advanced_custom":
         for item in steps:
-            if item["id"] in {"mft_full", "user_activity", "defender", "srum", "shellbags"}:
+            if item["id"] in {"mft_full", "user_activity", "defender", "srum", "shellbags", "persistence_checks"}:
                 item["status"] = "advanced_available" if item["status"] == "ready" else item["status"]
         excluded = [{"name": "Automatic execution", "reason": "Advanced custom exposes individual actions instead of running a bundle."}]
 
@@ -362,6 +389,7 @@ _FOLLOW_UP_SOURCES = {
     "shellbags": user_hive_candidates,
     "srum": srum_source_candidates,
     "defender": _evtx_sources,
+    "persistence_checks": persistence_check_sources,
 }
 
 

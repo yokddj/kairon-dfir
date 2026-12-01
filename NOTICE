@@ -24,6 +24,12 @@ or redistributing a Kairon DFIR image or artifact that bundles them.
   licenses (license_*.txt in the release, copied to
   /licenses/memprocfs in the image). Its built-in Elastic YARA rules
   (Elastic License 2.0) are not enabled.
+- PyrsistenceSniper (Hexastrike, https://github.com/Hexastrike/PyrsistenceSniper)
+  is installed from PyPI, at the version pinned in
+  backend/pyrsistencesniper.lock, into its own virtual environment
+  during the backend Docker build, and used for persistence checks. It
+  is licensed under the MIT License. The LOLBAS and GTFOBins lists it
+  downloads at build time carry their projects' own licenses.
 - Volatility 3 (Volatility Foundation) is installed in the
   memory-worker image and is licensed under the Volatility Software
   License.

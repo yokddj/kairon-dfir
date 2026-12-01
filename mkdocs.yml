@@ -137,6 +137,7 @@ nav:
           - artifacts/usb.md
           - artifacts/recycle_bin.md
           - artifacts/autoruns.md
+          - artifacts/persistence_checks.md
           - artifacts/bits.md
           - artifacts/cloud_sync.md
           - artifacts/network.md

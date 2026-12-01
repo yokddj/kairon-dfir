@@ -33,6 +33,14 @@ INDEX_QUERY_DEFAULT_FIELDS = ["search_text"]
 SEARCH_TEXT_SUBSTRING_FIELD = "search_text.wildcard_lc"
 SEARCH_TEXT_SUBSTRING_SUBFIELD = {"wildcard_lc": {"type": "wildcard", "normalizer": "lowercase"}}
 
+# PyrsistenceSniper findings (app.ingest.raw_parsers.persistence_sniper): what a filter or facet reads.
+PERSISTENCE_CHECK_PROPERTIES = {
+    **{field: {"type": "keyword"} for field in ("category", "check_id", "technique", "mitre_id", "severity", "access_gained", "signer", "sha256", "launcher", "change_source", "change_evidence", "collection_root")},
+    **{field: {"type": "boolean"} for field in ("exists", "lolbin", "builtin", "os_directory")},
+    "last_change": {"type": "date", "ignore_malformed": True},
+    "last_modified": {"type": "date", "ignore_malformed": True},
+}
+
 # macOS artifact rows (app.ingest.artifact_normalizers.normalize_macos_row) and UAC live-response
 # rows (normalize_uac_row). Declared in full because the index is "dynamic": False: an undeclared
 # field would stay in _source only and no filter could reach it.
@@ -1284,8 +1292,10 @@ def ensure_case_index(case_id: str) -> str:
                                 "sid": {"type": "keyword"},
                                 "confidence": {"type": "keyword"},
                                 "source": {"type": "keyword"},
+                                **PERSISTENCE_CHECK_PROPERTIES,
                             }
                         },
+                        "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}},
                         "wmi": {
                             "properties": {
                                 "artifact_type": {"type": "keyword"},
@@ -1903,6 +1913,8 @@ def ensure_case_index(case_id: str) -> str:
                         },
                         "backend_variant": {"type": "keyword"},
                         "parser_backend": {"type": "keyword"},
+                        "persistence": {"properties": dict(PERSISTENCE_CHECK_PROPERTIES)},
+                        "threat": {"properties": {"technique": {"properties": {"id": {"type": "keyword"}, "name": {"type": "keyword"}}}}},
                         "srum": {
                             "properties": {
                                 "interface_type": {"type": "keyword"},
