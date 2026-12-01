@@ -2,8 +2,10 @@
 
 ## What the app supports
 
-The **Persistence checks** step of recommended indexing (or
-`POST /api/evidences/{id}/persistence-checks-index`) runs
+The **Persistence checks** step of recommended indexing runs on its own after ingest. For an
+evidence indexed before it existed, or to scan again, use **Run** / **Rebuild** on the
+*Persistence checks (PyrsistenceSniper)* row of the evidence page's **Indexed on demand**
+section (or `POST /api/evidences/{id}/persistence-checks-index`). The step runs
 [PyrsistenceSniper](https://github.com/Hexastrike/PyrsistenceSniper) (MIT,
 Hexastrike) over each Windows or Linux system folder of the evidence:
 
@@ -51,9 +53,13 @@ pyrsistencesniper`, `event.type = persistence_check_finding`:
 
 ## Severity
 
-Only what the tool reports at MEDIUM or HIGH is indexed; LOW and INFO are operating
-system defaults its allow rules matched, left out as the tool leaves them out by
-default. HIGH (a block rule matched) scores 80. MEDIUM means no rule matched either
+What the tool reports at MEDIUM or HIGH is indexed. LOW and INFO are entries its allow
+rules matched (1,200-1,500 per Windows host, nearly all operating system and vendor
+defaults) and are left out, except one Kairon's own Persistence rules flag: a
+user-writable path, or PowerShell run hidden, encoded or bypassing the execution policy.
+Those rules exist because the allow rules can match on a name alone: a scheduled task
+named like a vendor updater that ran PowerShell with `-ep bypass` from a profile folder
+was reported LOW. Such an entry scores 40 (`kairon_rule_over_tool_allow`). HIGH (a block rule matched) scores 80. MEDIUM means no rule matched either
 way: it is a candidate to review, scored by Kairon's own Persistence rules (user
 writable path, script, LOLBin, encoded PowerShell...), not an alert.
 
@@ -65,9 +71,10 @@ writable path, script, LOLBin, encoded PowerShell...), not an alert.
   signer, hash and change time.
 - **Search** (Persistence category), and the Timeline when the change time is known.
 
-What the scan could not read (a hive that was not collected, uncommitted hive
-transactions, a failed check) is kept on the evidence's run record
-(`metadata.persistence_sniper.roots[].gaps`), not shown as findings.
+What the scan could not read (a hive that was not collected, a failed check) is listed
+under the row on the evidence page ("Not read: ..."); caveats about sources it did read
+(uncommitted hive transactions) stay on the run record
+(`metadata.persistence_sniper.roots[].gaps`). None of it is shown as a finding.
 
 ## Limitations
 

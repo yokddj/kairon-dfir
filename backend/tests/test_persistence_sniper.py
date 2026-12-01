@@ -110,7 +110,7 @@ def test_report_separates_gaps_and_undoes_formula_quoting(tmp_path):
 
     findings, gaps = ps.read_report(report)
 
-    assert gaps == [{"source": "DEFAULT", "outcome": "NOT_COLLECTED", "check_id": "", "detail": "Hive was not read."}]
+    assert gaps == [{"source": "DEFAULT", "outcome": "NOT_COLLECTED", "check_id": "", "detail": "Hive was not read.", "kind": "not_read"}]
     assert [row["Value"] for row in findings] == ["=cmd.exe /c calc"]
 
 
@@ -215,3 +215,63 @@ def test_missing_environment_reports_tooling_missing(monkeypatch, tmp_path):
 
     assert backend["available"] is False
     assert "not found" in backend["error"]
+
+
+def test_low_entries_are_kept_only_when_kairon_rules_flag_them(tmp_path):
+    report = _write_report(
+        tmp_path / "report.csv",
+        [
+            _row(Path="Windows\\System32\\Tasks\\VendorUpdateTask", Value="powershell.exe -ep bypass -NoExit C:\\Users\\someone\\AppData\\Local\\Vendor\\update.ps1", Severity="LOW", **{"Check ID": "scheduled_task_files"}),
+            _row(Path="HKLM\\SOFTWARE\\Classes\\ms-example\\shell\\open\\command", Value='"C:\\Program Files\\Vendor\\app.exe" "%1"', Severity="LOW", **{"Check ID": "protocol_handler_hijack"}),
+            _row(Path="HKLM\\SOFTWARE\\Classes\\txtfile\\shell\\open\\command", Value="%SystemRoot%\\system32\\NOTEPAD.EXE %1", Severity="INFO", **{"Check ID": "file_association_hijack"}),
+            _row(Path="HKLM\\SYSTEM\\ControlSet001\\Services\\Example\\ImagePath", Value="C:\\Program Files\\Example\\svc.exe", Severity="MEDIUM", **{"Check ID": "windows_service_image_path"}),
+        ],
+    )
+
+    findings, _gaps = ps.read_report(report)
+
+    assert [row["Check ID"] for row in findings] == ["scheduled_task_files", "windows_service_image_path"]
+    doc = ps.build_document(case_id="c", evidence_id="e", artifact_id="a", root=ps.CollectionRoot(path=Path("/x"), os_name="windows", label="C"), row=findings[0], host="ws", tool_version="0.11.0")
+    assert doc["risk_score"] >= 40 and "kairon_rule_over_tool_allow" in doc["risk_reasons"]
+
+
+def test_gaps_say_whether_a_source_was_not_read_a_check_failed_or_it_is_a_caveat(tmp_path):
+    report = _write_report(
+        tmp_path / "report.csv",
+        [
+            _row(Path="DEFAULT", Value="NOT_COLLECTED", Severity="ERROR"),
+            _row(Path="SOFTWARE", Value="Uncommitted transactions", Severity="ERROR"),
+            _row(Path="", Value="ValueError: broken", Severity="ERROR", **{"Check ID": "wmi_event_subscription"}),
+        ],
+    )
+
+    _findings, gaps = ps.read_report(report)
+
+    assert [gap["kind"] for gap in gaps] == ["not_read", "caveat", "check_failed"]
+
+
+def test_status_endpoint_lists_only_what_the_scan_could_not_read(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import routes_evidence
+
+    evidence = SimpleNamespace(
+        id="ev",
+        metadata_json={
+            "persistence_sniper_status": "completed",
+            "persistence_sniper_records_indexed": 34,
+            "persistence_sniper": {
+                "status": "completed",
+                "roots": [{"root": "staging/C", "os": "windows", "status": "completed", "findings": 34, "gaps": [
+                    {"source": "DEFAULT", "outcome": "NOT_COLLECTED", "kind": "not_read"},
+                    {"source": "SOFTWARE", "outcome": "Uncommitted transactions", "kind": "caveat"},
+                ]}],
+            },
+        },
+    )
+    monkeypatch.setattr(ps, "detect_persistence_sniper_backend", lambda: {"available": True, "version": "0.11.0"})
+
+    result = routes_evidence.evidence_persistence_checks_status("ev", db=SimpleNamespace(get=lambda _model, _id: evidence))
+
+    assert result["source_present"] is True and result["records_indexed"] == 34
+    assert result["not_read"] == [{"root": "staging/C", "source": "DEFAULT", "outcome": "NOT_COLLECTED", "check_id": None}]

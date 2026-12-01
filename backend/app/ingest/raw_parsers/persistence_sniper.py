@@ -268,8 +268,7 @@ def extract_windows_members_from_archives(case_id: str, evidence_id: str) -> lis
 
 
 def run_scan(root: CollectionRoot, output_csv: Path) -> dict[str, Any]:
-    """Scan one collection root into a CSV. Reports below the tool's own default (LOW, INFO) are
-    OS defaults its allow rules matched; they are left out as the tool leaves them out."""
+    """Scan one collection root into a CSV with every severity; read_report decides what is kept."""
     python = _python_path()
     output_csv.parent.mkdir(parents=True, exist_ok=True)
     command = [
@@ -283,7 +282,7 @@ def run_scan(root: CollectionRoot, output_csv: Path) -> dict[str, Any]:
         "--format",
         "csv",
         "--min-severity",
-        "medium",
+        "info",
         "--output",
         str(output_csv),
     ]
@@ -315,10 +314,44 @@ def read_report(path: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]
             clean = {str(key or "").strip(): _clean_cell(value) for key, value in row.items()}
             severity = clean.get("Severity", "").strip().upper()
             if severity == _ERROR_SEVERITY:
-                gaps.append({"source": clean.get("Path", ""), "outcome": clean.get("Value", ""), "check_id": clean.get("Check ID", ""), "detail": clean.get("Description", "")})
-            elif severity in _SEVERITY_ORDER:
+                outcome = clean.get("Value", "")
+                check_id = clean.get("Check ID", "")
+                # A failed check names itself; a source the tool could not read has an outcome code
+                # (NOT_COLLECTED...); anything else is a caveat about a source it did read.
+                kind = "check_failed" if check_id else "not_read" if re.fullmatch(r"[A-Z_]+", outcome.strip()) else "caveat"
+                gaps.append({"source": clean.get("Path", ""), "outcome": outcome, "check_id": check_id, "detail": clean.get("Description", ""), "kind": kind})
+            elif severity in _SEVERITY_ORDER and keep_finding(clean):
                 findings.append(clean)
     return findings, gaps
+
+
+def keep_finding(row: dict[str, str]) -> bool:
+    """MEDIUM and HIGH as the tool reports them, plus a LOW or INFO entry Kairon's own persistence
+    rules would flag: a user-writable path, or PowerShell run hidden, encoded or bypassing policy.
+
+    LOW and INFO are entries the tool's allow rules matched, often on the name alone, so a task
+    named like a vendor updater that runs PowerShell from a profile folder is reported LOW. The
+    rest of them (about 1,200-1,500 per Windows host) are OS and vendor defaults and are left out."""
+    severity = row.get("Severity", "").strip().upper()
+    if _SEVERITY_ORDER.get(severity, -1) >= _SEVERITY_ORDER["MEDIUM"]:
+        return True
+    if severity not in {"LOW", "INFO"}:
+        return False
+    return bool(kairon_rule_reasons(row.get("Value", "")))
+
+
+def kairon_rule_reasons(value: str) -> list[str]:
+    from app.services.startup_persistence import POWERSHELL_FLAG_RE, USER_WRITABLE_RE, _SYSTEM_FOLDER_VARIABLES
+
+    text = str(value or "")
+    for pattern, folder in _SYSTEM_FOLDER_VARIABLES:
+        text = pattern.sub(lambda _match, folder=folder: folder, text)
+    reasons: list[str] = []
+    if USER_WRITABLE_RE.search(text):
+        reasons.append("user_writable_path")
+    if POWERSHELL_FLAG_RE.search(text):
+        reasons.append("suspicious_powershell_flags")
+    return reasons
 
 
 # --- Kairon events ---------------------------------------------------------------------------
@@ -367,7 +400,9 @@ def _risk(row: dict[str, str]) -> tuple[str, int, list[str]]:
         return "high", 80, reasons
     if severity == "MEDIUM":
         return "medium", 35 if notes else 25, reasons
-    return "low", 15, reasons
+    # A LOW/INFO entry is only kept when Kairon's own rules flag it (keep_finding).
+    reasons.append("kairon_rule_over_tool_allow")
+    return "medium", 40, reasons
 
 
 def _stable_id(*parts: Any) -> str:

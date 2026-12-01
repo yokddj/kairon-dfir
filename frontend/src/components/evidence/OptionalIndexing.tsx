@@ -3,20 +3,22 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useNotifications } from "../../context/NotificationsContext";
 
-type Row = { id: string; label: string; state: string; actions: Array<{ label: string; run: () => void; confirm?: string }> };
+type Row = { id: string; label: string; state: string; detail?: string; actions: Array<{ label: string; run: () => void; confirm?: string }> };
 
 /**
- * Heavier Windows sources that are indexed on demand (full MFT, registry
- * persistence and user activity). Rendered only for the ones the evidence holds.
+ * Sources indexed on demand (full MFT, registry persistence and user activity,
+ * PyrsistenceSniper persistence checks). Rendered only for the ones the evidence holds.
  */
 export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: string; locked: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useNotifications();
   const mftQuery = useQuery({ queryKey: ["evidence-mft-diagnostic", evidenceId], queryFn: () => api.getEvidenceMftDiagnostic(evidenceId), staleTime: 30_000 });
   const registryQuery = useQuery({ queryKey: ["evidence-registry-diagnostic", evidenceId], queryFn: () => api.getEvidenceRegistryDiagnostic(evidenceId), staleTime: 30_000 });
+  const checksQuery = useQuery({ queryKey: ["evidence-persistence-checks", evidenceId], queryFn: () => api.getEvidencePersistenceChecks(evidenceId), staleTime: 30_000 });
 
   const queue = useMutation({
-    mutationFn: async (job: "mft_summary" | "mft_full" | "registry_persistence" | "user_activity") => {
+    mutationFn: async (job: "mft_summary" | "mft_full" | "registry_persistence" | "user_activity" | "persistence_checks") => {
+      if (job === "persistence_checks") return api.indexEvidencePersistenceChecks(evidenceId, { force: true });
       if (job === "mft_summary") return api.indexEvidenceMftSummary(evidenceId);
       if (job === "mft_full") return api.indexEvidenceMftFull(evidenceId, { force: true });
       if (job === "registry_persistence") return api.indexEvidenceRegistryPersistenceSummary(evidenceId, { force: true });
@@ -24,7 +26,7 @@ export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: s
     },
     onSuccess: () => {
       notify({ title: "Indexing queued", description: "Progress shows at the top of this page.", tone: "success" });
-      for (const key of ["evidence", "evidence-runs", "evidence-search-summary", "evidence-mft-diagnostic", "evidence-registry-diagnostic"]) {
+      for (const key of ["evidence", "evidence-runs", "evidence-search-summary", "evidence-mft-diagnostic", "evidence-registry-diagnostic", "evidence-persistence-checks"]) {
         void queryClient.invalidateQueries({ queryKey: [key, evidenceId] });
       }
     },
@@ -71,6 +73,31 @@ export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: s
       actions: tool && !busy(activityStatus) ? [{ label: activityDocs ? "Rebuild" : "Index", run: () => queue.mutate("user_activity") }] : [],
     });
   }
+  const checks = checksQuery.data;
+  // A run that found no Windows or Linux system folder is not worth a row.
+  const noSystemFolder = checks?.status === "no_data" && !checks.roots.length;
+  if (checks?.source_present && !noSystemFolder) {
+    const running = ["queued", "running"].includes(checks.status);
+    const findings = checks.records_indexed;
+    const ran = ["completed", "no_data"].includes(checks.status);
+    rows.push({
+      id: "persistence_checks",
+      label: "Persistence checks (PyrsistenceSniper)",
+      state: running
+        ? "running…"
+        : checks.status === "failed"
+          ? `failed${checks.error ? `: ${checks.error}` : ""}`
+          : ran
+            ? `${findings.toLocaleString()} findings`
+            : checks.tool_available
+              ? "not run"
+              : "tool not installed",
+      detail: ran && checks.not_read.length
+        ? `Not read: ${checks.not_read.map((gap) => [gap.source, gap.outcome].filter(Boolean).join(" ")).join("; ")}`
+        : undefined,
+      actions: checks.tool_available && !running ? [{ label: ran ? "Rebuild" : "Run", run: () => queue.mutate("persistence_checks") }] : [],
+    });
+  }
   if (!rows.length) return null;
 
   return (
@@ -81,6 +108,7 @@ export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: s
           <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
             <span className="text-ink">
               {row.label} <span className="text-muted">· {row.state}</span>
+              {row.detail ? <span className="block text-xs text-muted">{row.detail}</span> : null}
             </span>
             <span className="flex gap-2">
               {row.actions.map((action) => (
