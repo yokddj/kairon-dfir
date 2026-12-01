@@ -17,6 +17,16 @@ dotnet:
   note: "For full reproducibility, migrate to official .NET runtime Docker image instead of installer."
 
 tools:
+  pyrsistencesniper:
+    version: "0.11.0"
+    source: "https://pypi.org/project/pyrsistencesniper/0.11.0/"
+    artifact: "pyrsistencesniper-0.11.0-py3-none-any.whl"
+    sha256: "e1ad82bd6b1a2411ef62d2ca29125a94f6b87a3fd9e82c3bb7e79adcfdcae2c1"
+    dependencies_lock: "backend/pyrsistencesniper.lock"
+    install_path: "/opt/pyrsistencesniper"
+    license: "MIT"
+    redistribution: "not-redistributed"
+    use: "Offline Windows/Linux persistence checks over the collection's system folder; see backend/app/ingest/raw_parsers/persistence_sniper.py"
   unifiedlog_iterator:
     version: "0.7.0"
     source: "https://github.com/mandiant/macos-UnifiedLogs/releases/tag/v0.7.0"

@@ -1,0 +1,22 @@
+# PyrsistenceSniper (MIT, https://github.com/Hexastrike/PyrsistenceSniper) and its dependencies,
+# installed into their own virtual environment (/opt/pyrsistencesniper) so they never change the
+# backend's own pinned set (requirements.lock). Kairon runs it as a separate program and reads its
+# CSV report; see backend/app/ingest/raw_parsers/persistence_sniper.py. Bump the version here and
+# in tooling/tooling.lock.yaml together.
+pyrsistencesniper==0.11.0
+asn1crypto==1.5.1
+defusedxml==0.7.1
+et_xmlfile==2.0.0
+hexdump==3.3
+Jinja2==3.1.6
+libregf-python==20260526
+lief==1.0.0
+markdown-it-py==4.3.0
+MarkupSafe==3.0.4
+mdurl==0.1.2
+openpyxl==3.1.5
+platformdirs==4.14.9
+Pygments==2.21.0
+python-evtx==0.8.1
+PyYAML==6.0.4
+rich==15.0.0

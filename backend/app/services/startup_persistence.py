@@ -44,9 +44,44 @@ SOURCE_QUERIES: list[dict[str, Any]] = [
     {"source": "startup_folders", "artifact_types": ["mft", "lnk", "jumplist"], "queries": ["Startup", "Start Menu Programs Startup"], "limit": 35},
     {"source": "wmi", "artifact_types": ["wmi", "windows_event"], "queries": ["EventConsumer", "EventFilter", "CommandLineEventConsumer", "__EventFilter"], "limit": 35},
     {"source": "defender_config", "artifact_types": ["defender", "windows_event"], "queries": ["DisableRealtimeMonitoring", "Exclusion", "SpyNetReporting", "Tamper Defender"], "limit": 35},
+    # PyrsistenceSniper findings (app.ingest.raw_parsers.persistence_sniper): every one of them is a
+    # persistence entry, so the source lists them all rather than matching words.
+    {"source": "persistence_checks", "artifact_types": ["persistence_sniper"], "queries": [""], "limit": 200},
 ]
+PERSISTENCE_CHECK_ARTIFACT_TYPE = "persistence_sniper"
+PERSISTENCE_CHECK_SOURCE = "pyrsistencesniper"
+# Kairon's item types for the PyrsistenceSniper checks that match one; any other check keeps its id.
+_CHECK_TYPE_PREFIXES: tuple[tuple[str, str], ...] = (
+    ("run_keys", "run_key"),
+    ("run_services", "run_key"),
+    ("scheduled_task_files", "scheduled_task"),
+    ("ghost_task", "scheduled_task"),
+    ("hidden_scheduled_task", "scheduled_task"),
+    ("windows_service_", "service"),
+    ("service_failure_command", "service"),
+    ("startup_folder", "startup_folder"),
+    ("shell_folders_startup", "startup_folder"),
+    ("wmi_event_subscription", "wmi"),
+    ("winlogon_", "winlogon"),
+    ("ifeo_", "ifeo"),
+    ("appinit_dlls", "appinit"),
+    ("active_setup", "active_setup"),
+    ("powershell_profiles", "powershell_profile"),
+    ("cron_", "scheduled_task"),
+    ("anacron_job", "scheduled_task"),
+    ("at_job", "scheduled_task"),
+    ("systemd_system_timer", "scheduled_task"),
+    ("systemd_user_timer", "scheduled_task"),
+    ("systemd_system_service", "service"),
+    ("systemd_user_service", "service"),
+)
+_CHECK_DETAIL_FIELDS = (
+    "check_id", "technique", "mitre_id", "severity", "access_gained", "signer", "sha256", "exists", "lolbin", "launcher",
+    "builtin", "os_directory", "last_change", "change_source", "change_evidence", "triage_notes", "description", "references",
+    "collection_root", "tool_version",
+)
 # "memory": scheduled tasks and services MemProcFS's forensic scan inventoried in a memory image.
-DEFAULT_SOURCE_NAMES = {"scheduled_tasks", "services", "registry_autoruns", "startup_folders", "memory"}
+DEFAULT_SOURCE_NAMES = {"scheduled_tasks", "services", "registry_autoruns", "startup_folders", "memory", "persistence_checks"}
 TYPE_SOURCE_HINTS = {
     "scheduled_task": {"scheduled_tasks", "memory"},
     "service": {"services", "memory"},
@@ -130,7 +165,7 @@ def list_startup_persistence_items(db: Session, case_id: str, params: dict[str, 
         except Exception as exc:  # noqa: BLE001
             source_errors.append(f"memory: {exc}")
 
-    deduped = _dedupe_items(fetched)
+    deduped = _merge_persistence_checks(_dedupe_items(fetched))
     # Structural filters (what kind of entry, whether it is enabled) scope the
     # population being described. Risk filters then select from within it. The
     # summary is computed over the population, because computing it after the
@@ -265,7 +300,8 @@ def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict
             row.get("summary"),
         )
     )
-    item_type = _classify_type(source, artifact_type, row, text)
+    is_check = artifact_type == PERSISTENCE_CHECK_ARTIFACT_TYPE
+    item_type = _check_item_type(str(persistence.get("check_id") or "")) if is_check else _classify_type(source, artifact_type, row, text)
     name = _first(
         persistence.get("name"),
         registry.get("value_name"),
@@ -305,6 +341,13 @@ def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict
     path = _first(persistence.get("path"), registry.get("value_data"), autoruns.get("image_path"), task.get("path"), service.get("image_path"), service.get("path"), file.get("path"))
     enabled = _bool_or_none(_first(task.get("enabled"), autoruns.get("enabled"), persistence.get("enabled")))
     risk_score, risk_reasons = _score_item(item_type, text, path, name, source)
+    check_detail = {key: persistence.get(key) for key in _CHECK_DETAIL_FIELDS if persistence.get(key) not in (None, "", [])} if is_check else {}
+    if is_check and str(persistence.get("severity") or "").upper() == "HIGH":
+        # A block rule of the tool's detection profile matched this entry.
+        risk_score = max(risk_score, 80)
+        risk_reasons = ["pyrsistencesniper_block_rule", *risk_reasons]
+    if is_check and persistence.get("lolbin") is True and "lolbin_or_script_launcher" not in risk_reasons:
+        risk_reasons = [*risk_reasons, "lolbin_or_script_launcher"]
     host = normalize_host_alias(str(_obj(row.get("host")).get("name") or row.get("host") or ""))
     indicators = extract_indicators({"source": {"name": name, "command_or_target": command, "path": path}}).get("indicators") or []
     source_event_id = str(row.get("id") or raw.get("stable_event_id") or "")
@@ -321,7 +364,7 @@ def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict
         "enabled": enabled,
         "start_type": _first(service.get("start_type"), service.get("start_mode"), persistence.get("start_type")) or "",
         "trigger": _first(task.get("trigger_summary"), task.get("trigger"), persistence.get("trigger")) or "",
-        "source_artifact": "registry_hive" if artifact_type == "registry_persistence" else source,
+        "source_artifact": "registry_hive" if artifact_type == "registry_persistence" else PERSISTENCE_CHECK_SOURCE if is_check else source,
         "source_event_id": source_event_id,
         "first_seen": _first(file.get("created"), registry.get("first_write"), task.get("created"), persistence.get("first_seen"), row.get("@timestamp"), row.get("timestamp")),
         "last_modified": _first(registry.get("last_write"), file.get("modified"), task.get("modified"), persistence.get("last_modified"), row.get("@timestamp")),
@@ -332,8 +375,57 @@ def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict
         "confidence": "high" if source_event_id else "medium",
         "search_url": _search_url(case_id, host, command or path or name),
         "timeline_url": _timeline_url(case_id, host, row.get("@timestamp") or row.get("timestamp"), command or path or name),
+        "persistence_check": check_detail or None,
+        "corroborated_by": [],
         "raw": row,
     }
+
+
+def _check_item_type(check_id: str) -> str:
+    lowered = check_id.lower()
+    for prefix, item_type in _CHECK_TYPE_PREFIXES:
+        if lowered.startswith(prefix):
+            return item_type
+    return lowered or "unknown"
+
+
+_QUOTES_RE = re.compile(r"[\"']")
+_SPACE_RE = re.compile(r"\s+")
+
+
+def _command_key(item: dict[str, Any]) -> str:
+    command = str(item.get("command_or_target") or "")
+    return _SPACE_RE.sub(" ", _QUOTES_RE.sub("", command)).strip().lower() if command and command != "-" else ""
+
+
+def _merge_persistence_checks(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A PyrsistenceSniper finding for an entry another source already lists (same host, same
+    command) is folded into that item: it corroborates it and adds the signer, hash and change
+    time, instead of showing the same entry twice."""
+    others: dict[tuple[str, str], dict[str, Any]] = {}
+    for item in items:
+        if item.get("source_artifact") == PERSISTENCE_CHECK_SOURCE:
+            continue
+        key = (str(item.get("host") or "").lower(), _command_key(item))
+        if key[1]:
+            others.setdefault(key, item)
+    output: list[dict[str, Any]] = []
+    for item in items:
+        if item.get("source_artifact") != PERSISTENCE_CHECK_SOURCE:
+            output.append(item)
+            continue
+        match = others.get((str(item.get("host") or "").lower(), _command_key(item)))
+        if match is None:
+            output.append(item)
+            continue
+        match["corroborated_by"] = sorted({*match.get("corroborated_by", []), PERSISTENCE_CHECK_SOURCE})
+        match["persistence_check"] = match.get("persistence_check") or item.get("persistence_check")
+        if int(item.get("risk_score") or 0) > int(match.get("risk_score") or 0):
+            match["risk_score"] = item["risk_score"]
+            match["risk_reasons"] = list(dict.fromkeys([*item.get("risk_reasons", []), *match.get("risk_reasons", [])]))
+        if not match.get("last_modified") and item.get("last_modified"):
+            match["last_modified"] = item["last_modified"]
+    return output
 
 
 def _memory_inventory_items(db: Session, case_id: str, host_filter: list[str], q: str) -> list[dict[str, Any]]:
@@ -555,6 +647,8 @@ def _active_source_names(q: str, source_filter: set[str], type_filter: set[str])
         names: set[str] = set()
         for item_type in type_filter:
             names.update(TYPE_SOURCE_HINTS.get(item_type, set()))
+        # PyrsistenceSniper findings cover every type, its own check ids included.
+        names.add("persistence_checks")
         return names or set(DEFAULT_SOURCE_NAMES)
     return set(DEFAULT_SOURCE_NAMES)
 

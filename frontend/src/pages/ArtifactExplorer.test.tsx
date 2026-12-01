@@ -638,6 +638,28 @@ describe("ArtifactExplorer", () => {
     expect(await screen.findByText("Evidence resolution")).toBeInTheDocument();
   });
 
+  it("shows a PyrsistenceSniper check's signer, technique and change time, and only the fields it filled", async () => {
+    getStartupPersistenceMock.mockResolvedValue({
+      case_id: "case-1", total: 1, page: 1, page_size: 50, total_pages: 1,
+      summary: { total: 1, suspicious: 0, high_risk: 0, by_host: { "HOST-01": 1 }, by_type: { security_packages: 1 }, by_source: { pyrsistencesniper: 1 } },
+      warnings: [], wmi_status: "not_present",
+      items: [{
+        id: "persist-check-1", case_id: "case-1", host: "HOST-01", type: "security_packages", name: "Security Packages",
+        command_or_target: "examplessp", source_artifact: "pyrsistencesniper", risk_score: 25, risk_reasons: ["pyrsistencesniper_medium"],
+        corroborated_by: [],
+        persistence_check: { technique: "Security Packages", mitre_id: "T1547.005", check_id: "security_packages", signer: "Example Signer", last_change: "2024-01-02T03:04:05Z", change_source: "$MFT" },
+      }],
+    });
+    renderPage("/cases/case-1/artifact-search?artifact_type=startup_persistence");
+    fireEvent.click((await screen.findAllByRole("button", { name: "Details" }))[0]);
+    expect(await screen.findByText("Persistence check (PyrsistenceSniper)")).toBeInTheDocument();
+    expect(screen.getByText("Security Packages (T1547.005)")).toBeInTheDocument();
+    expect(screen.getByText("Example Signer")).toBeInTheDocument();
+    expect(screen.getByText(/\(\$MFT\)/)).toBeInTheDocument();
+    expect(screen.queryByText("SHA-256")).not.toBeInTheDocument();
+    expect(screen.queryByText("Also reported by")).not.toBeInTheDocument();
+  });
+
   it("routes legacy registry_persistence view requests into Startup & Persistence", async () => {
     renderPage("/cases/case-1/artifact-search?artifact_type=registry_persistence");
     expect(await screen.findByText("Startup & Persistence Items")).toBeInTheDocument();

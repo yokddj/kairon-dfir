@@ -478,6 +478,9 @@ class Settings(BaseSettings):
     srumecmd_timeout_seconds: int = 0
     sbecmd_dotnet_dll: str = "/opt/eztools/SBECmd/SBECmd.dll"
     sbecmd_timeout_seconds: int = 0
+    # PyrsistenceSniper runs from its own virtual environment (backend/Dockerfile); 0 = no timeout.
+    pyrsistencesniper_python: str = "/opt/pyrsistencesniper/bin/python"
+    pyrsistencesniper_timeout_seconds: int = 1800
     mft_summary_max_records: int = 10000
     mft_summary_max_seconds: int = 1800
     opensearch_java_heap: str = "2g"

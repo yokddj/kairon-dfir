@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useParams, useSearchParams } from "react-router-dom";
-import { api, type EmailArtifactItem, type MotwItem, type StartupPersistenceItem, type TextMatchMode } from "../api/client";
+import { api, type EmailArtifactItem, type MotwItem, type PersistenceCheckDetail, type StartupPersistenceItem, type TextMatchMode } from "../api/client";
 import CreateFindingDialog from "../components/CreateFindingDialog";
 import EmptyState from "../components/EmptyState";
 import EventTable, { type EventView, type SortField, type SortOrder } from "../components/EventTable";
@@ -90,6 +90,35 @@ const SERVER_SORTABLE_FIELDS = new Set<string>([
 // under artifact.type "windows_event"). Filtering by event.type instead of
 // artifact.type is what lets the "DNS" view catch both.
 const DNS_EVENT_TYPES = ["dns_query", "dns_query_failed", "dns_cache_entry", "dns_config", "sysmon_dns_query"];
+
+// PyrsistenceSniper's view of a persistence entry: only the fields it filled.
+function PersistenceCheckPanel({ check, corroboratedBy, timezone }: { check: PersistenceCheckDetail; corroboratedBy: string[]; timezone: string }) {
+  const rows: Array<[string, string]> = [];
+  if (check.technique || check.mitre_id) rows.push(["Technique", [check.technique, check.mitre_id ? `(${check.mitre_id})` : ""].filter(Boolean).join(" ")]);
+  if (check.check_id) rows.push(["Check", check.check_id]);
+  if (check.access_gained) rows.push(["Access gained", check.access_gained]);
+  if (check.signer) rows.push(["Signer (verified)", check.signer]);
+  if (check.sha256) rows.push(["SHA-256", check.sha256]);
+  if (check.exists !== undefined) rows.push(["File in collection", check.exists ? "Present" : "Not in the collection"]);
+  if (check.lolbin && check.launcher) rows.push(["Runs through", check.launcher]);
+  if (check.last_change) rows.push(["Last change", `${formatTimestamp(check.last_change, timezone)}${check.change_source ? ` (${check.change_source})` : ""}`]);
+  if (check.triage_notes) rows.push(["Triage notes", check.triage_notes]);
+  if (corroboratedBy.length) rows.push(["Also reported by", corroboratedBy.join(", ")]);
+  return (
+    <div className="rounded-2xl border border-line bg-abyss/60 p-3 text-sm">
+      <p className="font-medium">Persistence check (PyrsistenceSniper)</p>
+      <dl className="mt-2 grid gap-x-4 gap-y-1 md:grid-cols-[12rem_1fr]">
+        {rows.map(([label, value]) => (
+          <Fragment key={label}>
+            <dt className="text-muted">{label}</dt>
+            <dd className="break-all">{value}</dd>
+          </Fragment>
+        ))}
+      </dl>
+      {check.description ? <p className="mt-2 text-xs text-muted">{check.description}</p> : null}
+    </div>
+  );
+}
 
 function riskLabel(score: number): string {
   if (score >= 70) return "High";
@@ -246,6 +275,7 @@ function StartupPersistenceView({
                                 <div className="rounded-2xl border border-line bg-abyss/60 p-3 text-sm"><span className="text-muted">User:</span> {item.user || "-"}</div>
                                 <div className="rounded-2xl border border-line bg-abyss/60 p-3 text-sm"><span className="text-muted">First seen:</span> {item.first_seen ? formatTimestamp(item.first_seen, effectiveTimezone) : "-"}</div>
                               </div>
+                              {item.persistence_check ? <PersistenceCheckPanel check={item.persistence_check} corroboratedBy={item.corroborated_by ?? []} timezone={effectiveTimezone} /> : null}
                               <div>
                                 <p className="text-sm font-medium">Risk reasons</p>
                                 <div className="mt-2 flex flex-wrap gap-2">
@@ -1255,6 +1285,7 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
                 <option value="wmi">WMI</option>
                 <option value="command_history">Command evidence</option>
                 <option value="memory">Memory (MemProcFS)</option>
+                <option value="persistence_checks">Persistence checks (PyrsistenceSniper)</option>
               </select>
               <select value={persistenceRiskMin} onChange={(event) => setPersistenceRiskMin(event.target.value)} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm">
                 <option value="">Any risk</option>
@@ -1272,7 +1303,7 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
               ) : null}
             </div>
             <p className="mt-3 text-sm text-muted">
-              Aggregates Scheduled Tasks, Services, registry hive persistence, Startup folders, WMI indicators, Defender configuration changes and command evidence. Registry hive rows preserve LastWrite semantics and are not shown as observed registry modification events.
+              Aggregates Scheduled Tasks, Services, registry hive persistence, Startup folders, WMI indicators, Defender configuration changes, command evidence and PyrsistenceSniper persistence checks. Registry hive rows preserve LastWrite semantics and are not shown as observed registry modification events.
             </p>
           </div>
         ) : null}

@@ -3763,7 +3763,34 @@ export type StartupPersistenceItem = {
   confidence?: string | null;
   search_url?: string | null;
   timeline_url?: string | null;
+  /** PyrsistenceSniper's view of the entry, when one of its checks reported it. */
+  persistence_check?: PersistenceCheckDetail | null;
+  /** Other engines that reported the same entry (same host and command). */
+  corroborated_by?: string[];
   raw?: Record<string, unknown>;
+};
+
+export type PersistenceCheckDetail = {
+  check_id?: string;
+  technique?: string;
+  mitre_id?: string;
+  severity?: string;
+  access_gained?: string;
+  signer?: string;
+  sha256?: string;
+  exists?: boolean;
+  lolbin?: boolean;
+  launcher?: string;
+  builtin?: boolean;
+  os_directory?: boolean;
+  last_change?: string;
+  change_source?: string;
+  change_evidence?: string;
+  triage_notes?: string;
+  description?: string;
+  references?: string[];
+  collection_root?: string;
+  tool_version?: string;
 };
 
 export type StartupPersistenceResponse = {
