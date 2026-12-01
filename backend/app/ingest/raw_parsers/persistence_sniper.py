@@ -150,12 +150,14 @@ def _is_windows_root(directory: Path) -> bool:
     return any(_child(current, hive) is not None for hive in ("SYSTEM", "SOFTWARE"))
 
 
+def _is_macos_root(directory: Path) -> bool:
+    """A macOS system folder. Its private/ holds a complete etc/ that would pass for Linux."""
+    return (directory / "System" / "Library" / "CoreServices").is_dir() or (directory / "private" / "etc").is_dir()
+
+
 def _is_linux_root(directory: Path) -> bool:
     etc = directory / "etc"
-    if not etc.is_dir():
-        return False
-    # A macOS collection also holds etc/ (and private/etc/): not a Linux system.
-    if (directory / "System" / "Library" / "CoreServices").is_dir() or (directory / "private" / "etc").is_dir():
+    if not etc.is_dir() or _is_macos_root(directory):
         return False
     return any((etc / name).exists() for name in ("passwd", "os-release", "crontab", "fstab", "hostname", "systemd"))
 
@@ -179,6 +181,8 @@ def find_collection_roots(case_id: str, evidence_id: str) -> list[CollectionRoot
                 label = directory.name
             roots.append(CollectionRoot(path=directory, os_name=os_name, label=label))
             return  # a system's own folders hold no second system
+        if _is_macos_root(directory):
+            return  # the tool has no macOS checks, and nothing under it is another system
         if depth >= _MAX_ROOT_DEPTH:
             return
         try:
