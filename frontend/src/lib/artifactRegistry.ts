@@ -30,6 +30,7 @@ const ARTIFACT_REGISTRY: UiArtifactDefinition[] = [
   { id: "cloud_sync", label: "Cloud Sync", aliases: ["cloud"], platforms: ["windows"], view: "cloud_sync" },
   { id: "autoruns", label: "Autoruns", aliases: ["autorun"], platforms: ["windows"], view: "autoruns" },
   { id: "startup_persistence", label: "Startup & Persistence", aliases: ["registry_persistence"], platforms: ["windows"], view: "autoruns" },
+  { id: "persistence_sniper", label: "Persistence checks (PyrsistenceSniper)", platforms: ["windows", "linux"], view: "auto" },
   { id: "bits", label: "BITS", platforms: ["windows"], view: "bits" },
   { id: "wmi", label: "WMI", platforms: ["windows"], view: "wmi" },
   { id: "windows_ui", label: "Windows UI", platforms: ["windows"], view: "auto" },

@@ -1,5 +1,6 @@
 from collections.abc import Iterable
 import copy
+import http.client
 import logging
 import re
 import threading
@@ -382,6 +383,14 @@ def ensure_search_text_substring_field() -> list[str]:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Could not add %s to %s: %s", SEARCH_TEXT_SUBSTRING_FIELD, index, exc)
     return started
+
+
+# OpenSearch answers _delete_by_query and _update_by_query with one TASK_RESOURCE_USAGE header
+# per internal batch (1,000 documents by default). Python's http.client refuses a response with
+# more than 100 headers, so any call touching over ~50,000 documents failed with "got more than
+# 100 headers" after OpenSearch had done the work, and the client's retry then reported 0 changed.
+MAX_RESPONSE_HEADERS = 1_000_000
+http.client._MAXHEADERS = max(getattr(http.client, "_MAXHEADERS", 100), MAX_RESPONSE_HEADERS)  # noqa: SLF001
 
 
 def get_opensearch_client(*, timeout_seconds: int | None = None) -> OpenSearch:

@@ -113,6 +113,11 @@ export default function EvidenceResults({
                     <button type="button" onClick={() => onRetry([artifact.artifact_id as string])} disabled={retryBusy} className="rounded-full border border-accent/40 px-3 py-1 text-xs text-accent disabled:opacity-50">
                       Retry
                     </button>
+                  ) : !artifact.retryable ? (
+                    // The retry re-runs only some parsers (EVTX); the rest are parsed again by re-indexing.
+                    <span className="max-w-[16rem] text-right text-xs text-muted" data-testid="evidence-failure-not-retryable">
+                      No single retry for this parser: re-index the evidence to parse it again.
+                    </span>
                   ) : null
                 }
               />

@@ -660,6 +660,26 @@ describe("ArtifactExplorer", () => {
     expect(screen.queryByText("Also reported by")).not.toBeInTheDocument();
   });
 
+  it("applies Search's evidence, parser and risk range inside the embedded Startup & Persistence view", async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/cases/case-1/search?evidence_id=ev-9&parser=pyrsistencesniper&risk_min=30&risk_max=49"]}>
+        <QueryClientProvider client={queryClient}>
+          <Routes>
+            <Route path="/cases/:caseId/search" element={<ArtifactExplorer embedded={{ artifactType: "startup_persistence", query: "", searchMode: "contains" }} />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/applies the query, host, evidence, parser and risk range/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(getStartupPersistenceMock).toHaveBeenCalledWith(
+        "case-1",
+        expect.objectContaining({ evidence_id: ["ev-9"], parser: ["pyrsistencesniper"], risk_min: 30, risk_max: 49 }),
+      ),
+    );
+  });
+
   it("routes legacy registry_persistence view requests into Startup & Persistence", async () => {
     renderPage("/cases/case-1/artifact-search?artifact_type=registry_persistence");
     expect(await screen.findByText("Startup & Persistence Items")).toBeInTheDocument();

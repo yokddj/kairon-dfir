@@ -69,10 +69,19 @@ writable path, script, LOLBin, encoded PowerShell...), not an alert.
   finding for an entry another source already lists (same host and command) is folded
   into that item, which then shows "Also reported by pyrsistencesniper" with the
   signer, hash and change time.
-- **Search** (Persistence category), and the Timeline when the change time is known.
+- **Search** (Persistence category, artifact type *Persistence checks (PyrsistenceSniper)*),
+  and the Timeline when the change time is known. The number of findings on the evidence
+  page's row links to Search with that evidence and type.
 
-What the scan could not read (a hive that was not collected, a failed check) is listed
-under the row on the evidence page ("Not read: ..."); caveats about sources it did read
+In Search, Startup & Persistence applies the query, host, evidence, parser and risk range
+chosen above it; picking the parser `pyrsistencesniper` lists only these findings (command
+history and memory inventories are not parser output and drop out). Source file, user,
+analyst markings and sort do not apply to that view.
+
+What the scan could not read is listed under the row on the evidence page: a source the
+collection did not include ("Not in the collection, so not checked: DEFAULT" means the
+`Windows\System32\config\DEFAULT` hive, the logon screen's profile, was not collected) and
+any other gap ("Not read: ..."). Caveats about sources it did read
 (uncommitted hive transactions) stay on the run record
 (`metadata.persistence_sniper.roots[].gaps`). None of it is shown as a finding.
 

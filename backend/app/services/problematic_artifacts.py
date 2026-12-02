@@ -50,6 +50,9 @@ DEFERRED_PROBLEMATIC_STATUSES = {"deferred_long_tail", "partial_indexed_deferred
 
 
 
+# Parsers app.workers.tasks.retry_problematic_artifacts re-runs for single artifacts.
+RETRYABLE_PARSERS = frozenset({"evtx_raw"})
+
 def _no_records_message(parser_name: str) -> str:
     """Why an artifact produced nothing, worded for its own format (only EVTX has channels)."""
     if "evtx" in parser_name.lower():
@@ -657,7 +660,9 @@ def build_problematic_artifacts_report(
         records_read = records_indexed
         no_records_status = status in {"skipped_empty", "completed_no_records", "unsupported_no_records"}
         error_type = "no_records" if no_records_status else "timeout" if "timeout" in status or "stalled" in status else "aborted"
-        retryable = bool(source_path) and not no_records_status and records_indexed == 0
+        # Only parsers the artifact retry worker runs can be retried one by one; any other failure
+        # needs the evidence re-indexed.
+        retryable = bool(source_path) and not no_records_status and records_indexed == 0 and parser_name.lower() in RETRYABLE_PARSERS
         suggested_retry_mode = "deep_safe_mode" if parser_name.lower() == "evtx_raw" else "safe_mode"
         error_message = (
             "Artifact did not reach terminal parser completion before worker/run abort."

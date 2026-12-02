@@ -107,11 +107,10 @@ def list_startup_persistence_items(db: Session, case_id: str, params: dict[str, 
     source_filter = {str(item).strip().lower() for item in _as_list(params.get("source")) if str(item).strip()}
     q = str(params.get("q") or "").strip()
     suspicious_only = bool(params.get("suspicious_only"))
-    risk_min = params.get("risk_min")
-    try:
-        risk_min_int = int(risk_min) if risk_min is not None and risk_min != "" else None
-    except Exception:
-        risk_min_int = None
+    parser_filter = sorted({str(item).strip() for item in _as_list(params.get("parser")) if str(item).strip()})
+    evidence_filter = {str(item).strip() for item in _as_list(params.get("evidence_id")) if str(item).strip()}
+    risk_min_int = _int_or_none(params.get("risk_min"))
+    risk_max_int = _int_or_none(params.get("risk_max"))
     enabled = params.get("enabled")
     if isinstance(enabled, str):
         enabled_filter: bool | None = enabled.lower() in {"true", "1", "yes"} if enabled.lower() not in {"", "all", "none"} else None
@@ -142,6 +141,8 @@ def list_startup_persistence_items(db: Session, case_id: str, params: dict[str, 
                         # matches host.name, so any host-scoped call silently
                         # returned zero results regardless of source or host.
                         "host": host_filter[0] if len(host_filter) == 1 else None,
+                        "evidence_id": next(iter(evidence_filter)) if len(evidence_filter) == 1 else None,
+                        "parser": parser_filter or None,
                         "page_size": per_query_limit,
                         "sort": "risk_desc",
                         "include_facets": False,
@@ -157,14 +158,18 @@ def list_startup_persistence_items(db: Session, case_id: str, params: dict[str, 
             if total > len(rows):
                 source_errors.append(f"{source['source']}:{query}: showing first {len(rows)} of {total} source matches")
 
-    if "command_history" in active_sources:
+    # Command history and memory inventories are not parser output: a parser filter excludes them.
+    if "command_history" in active_sources and not parser_filter:
         fetched.extend(_command_history_candidates(case_id, host_filter))
-    if "memory" in active_sources:
+    if "memory" in active_sources and not parser_filter:
         try:
             fetched.extend(_memory_inventory_items(db, case_id, host_filter, q))
         except Exception as exc:  # noqa: BLE001
             source_errors.append(f"memory: {exc}")
 
+    if evidence_filter:
+        # Command history and memory inventories are gathered case-wide; keep only the evidence asked for.
+        fetched = [item for item in fetched if str(item.get("evidence_id") or "") in evidence_filter]
     deduped = _merge_persistence_checks(_dedupe_items(fetched))
     # Structural filters (what kind of entry, whether it is enabled) scope the
     # population being described. Risk filters then select from within it. The
@@ -183,6 +188,8 @@ def list_startup_persistence_items(db: Session, case_id: str, params: dict[str, 
         if suspicious_only and int(item.get("risk_score") or 0) < 40:
             continue
         if risk_min_int is not None and int(item.get("risk_score") or 0) < risk_min_int:
+            continue
+        if risk_max_int is not None and int(item.get("risk_score") or 0) > risk_max_int:
             continue
         filtered.append(item)
 
@@ -651,6 +658,15 @@ def _active_source_names(q: str, source_filter: set[str], type_filter: set[str])
         names.add("persistence_checks")
         return names or set(DEFAULT_SOURCE_NAMES)
     return set(DEFAULT_SOURCE_NAMES)
+
+
+def _int_or_none(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _as_list(value: Any) -> list[str]:
