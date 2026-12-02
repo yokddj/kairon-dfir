@@ -8223,11 +8223,14 @@ export const api = {
     caseId: string,
     params?: {
       host?: string[];
+      evidence_id?: string[];
+      parser?: string[];
       type?: string[];
       source?: string[];
       q?: string;
       suspicious_only?: boolean;
       risk_min?: number;
+      risk_max?: number;
       enabled?: boolean;
       page?: number;
       page_size?: number;

@@ -7789,6 +7789,10 @@ def _keep_one_copy_of_retried_artifact(
     return outcome["retry_docs"]
 
 
+# How often a running artifact retry refreshes its heartbeat while one artifact is being indexed.
+RETRY_HEARTBEAT_SECONDS = 30
+
+
 def retry_problematic_artifacts(
     evidence_id: str,
     artifact_ids: list[str],
@@ -7930,6 +7934,7 @@ def retry_problematic_artifacts(
             final_result = None
             bulk_batches = 0
             artifact_started_monotonic = time.perf_counter()
+            last_heartbeat_monotonic = artifact_started_monotonic
             parser = EvtxRawParser()
             try:
                 for batch_result in parser.iter_batches(
@@ -7958,6 +7963,18 @@ def retry_problematic_artifacts(
                             max_bulk_bytes=max(int(settings.opensearch_bulk_bytes or (2 * 1024 * 1024)), 64 * 1024),
                         )
                         docs_processed += len(batch_documents)
+                        # One EVTX can take many minutes: report it is alive between artifacts too, or
+                        # the evidence page shows the run as stalled while it is still indexing.
+                        if time.perf_counter() - last_heartbeat_monotonic >= RETRY_HEARTBEAT_SECONDS:
+                            last_heartbeat_monotonic = time.perf_counter()
+                            _update_artifact_retry_run_metadata(
+                                evidence.id,
+                                run_id,
+                                {
+                                    "heartbeat_at": utc_now().isoformat(),
+                                    "records_indexed": total_records_indexed + docs_processed,
+                                },
+                            )
                         if retry_profile.get("detections_enabled"):
                             _safe_create_builtin_detections_isolated(
                                 case_id=evidence.case_id,

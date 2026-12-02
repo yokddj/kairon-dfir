@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 
 import { api } from "../../api/client";
 import { useNotifications } from "../../context/NotificationsContext";
 
-type Row = { id: string; label: string; state: string; detail?: string; actions: Array<{ label: string; run: () => void; confirm?: string }> };
+type Row = { id: string; label: string; state: string; detail?: string; link?: string; actions: Array<{ label: string; run: () => void; confirm?: string }> };
 
 /**
  * Sources indexed on demand (full MFT, registry persistence and user activity,
  * PyrsistenceSniper persistence checks). Rendered only for the ones the evidence holds.
  */
-export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: string; locked: boolean }) {
+export default function OptionalIndexing({ caseId, evidenceId, locked }: { caseId?: string; evidenceId: string; locked: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useNotifications();
   const mftQuery = useQuery({ queryKey: ["evidence-mft-diagnostic", evidenceId], queryFn: () => api.getEvidenceMftDiagnostic(evidenceId), staleTime: 30_000 });
@@ -92,9 +93,9 @@ export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: s
             : checks.tool_available
               ? "not run"
               : "tool not installed",
-      detail: ran && checks.not_read.length
-        ? `Not read: ${checks.not_read.map((gap) => [gap.source, gap.outcome].filter(Boolean).join(" ")).join("; ")}`
-        : undefined,
+      detail: ran && checks.not_read.length ? notReadDetail(checks.not_read) : undefined,
+      // The findings themselves, as Search lists them for this evidence.
+      link: ran && findings && caseId ? `/cases/${caseId}/search?evidence_id=${encodeURIComponent(evidenceId)}&artifact_type=persistence_sniper` : undefined,
       actions: checks.tool_available && !running ? [{ label: ran ? "Rebuild" : "Run", run: () => queue.mutate("persistence_checks") }] : [],
     });
   }
@@ -107,7 +108,14 @@ export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: s
         {rows.map((row) => (
           <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 py-2 text-sm">
             <span className="text-ink">
-              {row.label} <span className="text-muted">· {row.state}</span>
+              {row.label}{" "}
+              {row.link ? (
+                <Link to={row.link} className="text-accent hover:underline">
+                  · {row.state}
+                </Link>
+              ) : (
+                <span className="text-muted">· {row.state}</span>
+              )}
               {row.detail ? <span className="block text-xs text-muted">{row.detail}</span> : null}
             </span>
             <span className="flex gap-2">
@@ -130,4 +138,11 @@ export default function OptionalIndexing({ evidenceId, locked }: { evidenceId: s
       </ul>
     </div>
   );
+}
+
+/** What a run could not read. Sources missing from the collection are said plainly: that is the collection, not an error. */
+function notReadDetail(gaps: Array<{ source?: string | null; outcome?: string | null }>) {
+  const missing = gaps.filter((gap) => gap.outcome === "NOT_COLLECTED").map((gap) => gap.source).filter(Boolean);
+  const other = gaps.filter((gap) => gap.outcome !== "NOT_COLLECTED").map((gap) => [gap.source, gap.outcome].filter(Boolean).join(" "));
+  return [missing.length ? `Not in the collection, so not checked: ${missing.join(", ")}` : "", other.length ? `Not read: ${other.join("; ")}` : ""].filter(Boolean).join(" · ");
 }

@@ -147,6 +147,27 @@ describe("EvidenceDetail", () => {
     await waitFor(() => expect(mocks.retryProblematicArtifact).toHaveBeenCalledWith("evidence-1", "bad-1", expect.objectContaining({ mode: "higher_timeout" })));
   });
 
+  it("says which failures the single retry cannot re-run", async () => {
+    setup({
+      problems: [
+        { ...emptyFile("x"), artifact_id: "bad-1", name: "Security.evtx", parser: "evtx_raw", status: "failed", data_loss_expected: true, retryable: true },
+        { ...emptyFile("y"), artifact_id: "bad-2", name: "Results.json", parser: "velociraptor_json", status: "failed", data_loss_expected: true, retryable: false },
+      ],
+    });
+    const failures = await screen.findByTestId("evidence-failures");
+    expect(within(failures).getByRole("button", { name: "Retry it" })).toBeInTheDocument();
+    expect(within(failures).getAllByTestId("evidence-failure-not-retryable")).toHaveLength(1);
+    expect(within(failures).getByText("Results.json").closest("li")).toHaveTextContent("re-index the evidence");
+  });
+
+  it("keeps what was found visible while single failed artifacts are retried", async () => {
+    setup({
+      runs: [{ run_id: "retry-1", run_type: "artifact_retry", status: "running", phase: "retry_running", started_at: RECENT, heartbeat_at: RECENT, artifacts_done: 0, artifacts_total: 1 }],
+    });
+    expect(await screen.findByTestId("evidence-processing")).toHaveTextContent("Retrying failed artifacts");
+    expect(await screen.findByTestId("evidence-results")).toBeInTheDocument();
+  });
+
   it("shows one progress block with the current run's own numbers", async () => {
     mocks.pauseEvidenceIndexing.mockResolvedValue({});
     setup({

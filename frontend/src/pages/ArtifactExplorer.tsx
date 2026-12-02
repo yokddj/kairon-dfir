@@ -670,6 +670,15 @@ export function addSyntaxTerm(query: string, field: string, value: string, exclu
   return current && current !== "*" ? `${current} AND ${clause}` : clause;
 }
 
+/** Which of Search's filters an embedded view honours: the rest (source file, user, markings, sort) do not reach its endpoint. */
+function embeddedViewNote(artifactType: string) {
+  const label = artifactViewLabel(artifactType);
+  if (artifactType === "startup_persistence") {
+    return `${label}: its own view, with the filters below. From the filters above it applies the query, host, evidence, parser and risk range; source file, user, analyst markings and sort do not apply here.`;
+  }
+  return `${label}: its own view, with the filters below. The query above applies.`;
+}
+
 /**
  * Artifact Views. Search embeds it (embedded) for the types whose view has its own endpoint or
  * filters: Search then owns the artifact type, the query and the time range, and this shows only
@@ -735,6 +744,10 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
   const [emailInterestingOnly, setEmailInterestingOnly] = useState(searchParams.get("interesting_only") === "true");
   const [emailRiskMin, setEmailRiskMin] = useState("");
   const evidenceIdFilter = searchParams.get("evidence_id") || selectedEvidenceId;
+  // Search's parser and risk range filters, which the embedded Startup & Persistence view applies too.
+  const outerParsers = useMemo(() => (embedded ? (searchParams.get("parser") ?? "").split(",").map((item) => item.trim()).filter(Boolean) : []), [embedded, searchParams]);
+  const outerRiskMin = embedded && searchParams.get("risk_min") ? Number(searchParams.get("risk_min")) : undefined;
+  const outerRiskMax = embedded && searchParams.get("risk_max") ? Number(searchParams.get("risk_max")) : undefined;
   const hostIdFilter = searchParams.get("host_id") || activeHostId;
   const hostFilter = searchParams.get("host") || activeHost || selectedHost;
   const extensionAnomaliesQuery = useQuery({
@@ -880,15 +893,19 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
   const isEmailView = artifactType === "email" || artifactType === "email_store" || artifactType === "webmail_activity";
   const result = useQuery({ queryKey: ["artifact-explorer", payload], queryFn: () => api.search(payload), enabled: !isStartupPersistenceView && !isMotwView && !isEmailView, retry: false });
   const persistenceQuery = useQuery({
-    queryKey: ["startup-persistence", caseId, hostFilter, hostIdFilter, query, persistenceType, persistenceSource, persistenceSuspiciousOnly, persistenceRiskMin, page, pageSize],
+    queryKey: ["startup-persistence", caseId, hostFilter, hostIdFilter, evidenceIdFilter, outerParsers, outerRiskMin, outerRiskMax, query, persistenceType, persistenceSource, persistenceSuspiciousOnly, persistenceRiskMin, page, pageSize],
     queryFn: () =>
       api.getStartupPersistence(caseId!, {
         host: hostFilter ? [hostFilter] : undefined,
+        evidence_id: evidenceIdFilter ? [evidenceIdFilter] : undefined,
+        parser: outerParsers.length ? outerParsers : undefined,
         q: query || undefined,
         type: persistenceType ? [persistenceType] : undefined,
         source: persistenceSource ? [persistenceSource] : undefined,
         suspicious_only: persistenceSuspiciousOnly,
-        risk_min: persistenceRiskMin ? Number(persistenceRiskMin) : undefined,
+        // The view's own risk picker and Search's risk range both narrow: the stricter minimum wins.
+        risk_min: Math.max(persistenceRiskMin ? Number(persistenceRiskMin) : 0, outerRiskMin ?? 0) || undefined,
+        risk_max: outerRiskMax,
         page,
         page_size: pageSize,
       }),
@@ -1072,7 +1089,7 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
       <section className="rounded-[28px] border border-line bg-panel/70 p-6 shadow-panel">
         {embedded ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-muted">{artifactViewLabel(artifactTypeFilter)}: its own view, with the filters below. The query above applies.</p>
+            <p className="text-sm text-muted">{embeddedViewNote(artifactTypeFilter)}</p>
             <button disabled={!caseId || !selectedEventIds.length} onClick={() => setFindingDialogOpen(true)} className="rounded-2xl border border-line bg-abyss/80 px-4 py-2 text-sm text-muted disabled:opacity-50">
               Create Finding from selected events
             </button>

@@ -211,7 +211,9 @@ export default function EvidenceDetail() {
   const bundledEvidence = (Array.isArray(metadata.bundled_evidence) ? metadata.bundled_evidence : []) as BundledEvidenceItem[];
   const artifactTypeCounts = summary?.artifact_type_counts ?? {};
   const hasCommands = Object.keys(artifactTypeCounts).some((type) => COMMAND_TYPES.test(type));
-  const ready = view.state === "ready";
+  // A retry of single failed artifacts adds to an index that is already complete: what was found stays visible.
+  const retryOnIndexedEvidence = working && view.activeRun?.run_type === "artifact_retry" && indexedDocs > 0;
+  const ready = view.state === "ready" || retryOnIndexedEvidence;
   const failures = problems.failures.length;
   const browsable = Boolean(evidence.disk_image) || isBrowsableCollection(evidence);
   // Re-indexing and integrity checks read the original; without it they can only fail.
@@ -352,9 +354,12 @@ export default function EvidenceDetail() {
           extra={
             evidence.effective_platform === "windows" ? (
               <>
-                <OptionalIndexing evidenceId={evidenceId} locked={working} />
+                <OptionalIndexing caseId={caseId} evidenceId={evidenceId} locked={working} />
                 <EzReparse caseId={caseId} evidenceId={evidenceId} artifactTypeCounts={artifactTypeCounts} locked={working} />
               </>
+            ) : evidence.effective_platform === "linux" ? (
+              // Only the rows whose source the evidence holds render: on Linux, the persistence checks.
+              <OptionalIndexing caseId={caseId} evidenceId={evidenceId} locked={working} />
             ) : null
           }
         />
