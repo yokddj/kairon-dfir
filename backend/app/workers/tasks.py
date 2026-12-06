@@ -4659,7 +4659,9 @@ def _create_builtin_detections_for_ids(
         definition = get_builtin_detection_definition(rule_key)
         opensearch_id = str(document.get("event_id") or "")
         stable_event_id = str(document.get("stable_event_id") or document.get("event_fingerprint") or "")
-        target_path = str((document.get("file", {}) or {}).get("path") or "")
+        # What the rule is about: the file, or for a process event (a log line written by the
+        # program) the program, so the detection names it instead of showing an empty target.
+        target_path = str((document.get("file", {}) or {}).get("path") or (document.get("process", {}) or {}).get("path") or "")
         dedupe_key = (rule_name, opensearch_id, target_path)
         if dedupe_key in seen_targets:
             continue
@@ -4680,7 +4682,7 @@ def _create_builtin_detections_for_ids(
             event_index=get_events_index(case_id),
             opensearch_id=document.get("event_id"),
             target_type="event",
-            target_path=(document.get("file", {}) or {}).get("path"),
+            target_path=target_path or None,
             # The matched event's own time, as Sigma/YARA matches record it;
             # without it the detection only carried when the rule ran.
             matched_at=_event_timestamp(document),
@@ -4692,7 +4694,9 @@ def _create_builtin_detections_for_ids(
                 "builtin_rule_key": rule_key,
                 "event_type": document.get("event", {}).get("type"),
                 "tags": document.get("tags", []),
-                "match_reason": message,
+                # Why this event matched, in its own words ("Program run from a hidden file in a
+                # temporary folder: /tmp/.x"), rather than the rule's general description again.
+                "match_reason": "; ".join(str(reason) for reason in (document.get("suspicious_reasons") or [])[:3] if reason)[:1000] or message,
                 "description": definition.description,
                 "investigation_guidance": definition.investigation_guidance,
             },
@@ -6716,7 +6720,12 @@ def ingest_evidence(evidence_id: str) -> None:
                             else:
                                 batches = 1
                             docs_processed_in_artifact = 0
-                            row_hosts = Counter(
+                            # A lazy sequence (Unified Logs, app.ingest.normalizer.NormalizedRows)
+                            # normalizes its rows again at every read, each time with a new event id:
+                            # whatever needs the indexed document (its id, host identity, stable id)
+                            # must use the batch that was indexed, not a later read.
+                            lazy_documents = not isinstance(documents, list)
+                            row_hosts = Counter() if lazy_documents else Counter(
                                 normalize_hostname(document.get("host", {}).get("name"))
                                 for document in documents
                                 if normalize_hostname(document.get("host", {}).get("name"))
@@ -6725,6 +6734,12 @@ def ingest_evidence(evidence_id: str) -> None:
                                 start = batch_index * ingest_batch_size
                                 end = start + ingest_batch_size
                                 batch_documents = documents[start:end]
+                                if lazy_documents:
+                                    row_hosts.update(
+                                        normalize_hostname(document.get("host", {}).get("name"))
+                                        for document in batch_documents
+                                        if normalize_hostname(document.get("host", {}).get("name"))
+                                    )
                                 bulk_report = bulk_index_events_with_report(
                                     evidence.case_id,
                                     batch_documents,
@@ -6734,6 +6749,18 @@ def ingest_evidence(evidence_id: str) -> None:
                                     max_bulk_bytes=max_bulk_bytes,
                                 )
                                 _merge_bulk_report(opensearch_bulk, bulk_report, detection_warnings)
+                                if lazy_documents and detections_enabled and batch_documents:
+                                    created_count, warning = _safe_create_builtin_detections_isolated(
+                                        case_id=evidence.case_id,
+                                        evidence_id=evidence.id,
+                                        artifact_id=artifact_id,
+                                        artifact_name=artifact_info["name"],
+                                        documents=batch_documents,
+                                    )
+                                    detection_count += created_count
+                                    if warning:
+                                        detection_warnings.append({"artifact": artifact_info["name"], "warning": warning})
+                                    detections_created_inline = True
                                 docs_processed_in_artifact += len(batch_documents)
                                 elapsed_seconds = max(time.perf_counter() - started_monotonic, 0.001)
                                 batch_progress = _artifact_batch_progress_pct(

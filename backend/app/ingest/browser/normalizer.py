@@ -338,6 +338,14 @@ def _derive_download_filename(download_path: str | None, remote_url: str | None)
     return _basename(parsed.get("path"))
 
 
+def _visit_message(parsed_url: dict, title: object) -> str:
+    address = str(parsed_url.get("full") or parsed_url.get("domain") or "unknown")
+    if len(address) > 300:
+        address = address[:300] + "..."
+    title_text = str(title or "").strip()
+    return f"Browser visit: {address}" + (f" - {title_text[:200]}" if title_text and title_text != address else "")
+
+
 def _parse_url(value: str | None) -> dict:
     cleaned = _clean(value)
     if not cleaned:
@@ -665,7 +673,8 @@ def normalize_browser_event(document: dict, row: dict, artifact_meta: dict, audi
                 "action": "browser_url_visited",
                 "severity": "info",
                 "timeline_include": True,
-                "message": f"Browser visit: {parsed_url.get('domain') or parsed_url.get('full') or 'unknown'} {_first(row, ['Title', 'Page Title', 'URLTitle']) or parsed_url.get('full') or 'unknown'}",
+                # The address itself, then the page title: what was visited is read off the line.
+                "message": _visit_message(parsed_url, _first(row, ['Title', 'Page Title', 'URLTitle'])),
             }
         )
         document["network"]["url"] = parsed_url.get("full")

@@ -62,7 +62,7 @@ MACOS_MAPPING_PROPERTIES = {
         "credential_files", "staged_category_list", "trigger_path",
     )},
     **{field: _TEXT_KW for field in ("message", "gecos", "command_line", "data_url", "origin_url", "origin_title", "sender_name", "url", "item_path", "staged_files")},
-    **{field: _DATE for field in ("account_created", "password_last_set", "last_failed_login", "end_time", "last_seen", "target_created", "list_modified")},
+    **{field: _DATE for field in ("account_created", "password_last_set", "last_failed_login", "end_time", "last_seen", "target_created", "list_modified", "estimated_start_after", "estimated_start_before", "estimated_removal_after", "estimated_removal_before")},
     **{field: _LONG for field in ("line_number", "failed_login_count", "pid", "value", "gmt_offset_seconds", "repeat_count", "list_position", "euid", "staged_file_count", "first_event_id", "last_event_id")},
     "severity": _KW,
     "duration_seconds": {"type": "double", "ignore_malformed": True},

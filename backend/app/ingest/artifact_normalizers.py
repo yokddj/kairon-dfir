@@ -4377,6 +4377,17 @@ def normalize_netscaler_row(doc: dict, row: dict, *, source_path: str = "", arti
     return doc
 
 
+_LAUNCHD_STATE_CHATTER = re.compile(
+    r"^(?:\([^)]*\)\s*)?(?:<\w+>:\s*)?(?:"
+    r"internal event: |service state: |job state = |uncorking |created\s*$|shutting down\s*$|cleaning up\s*$|"
+    r"launching: |xpcproxy spawned with pid|initialized endpoint|service stub initialized|"
+    r"exited due to exit\(0\)|service inactive|removing service|"
+    r"petrified|successfully spawned xpcproxy"
+    r")",
+    re.IGNORECASE,
+)
+
+
 # Row fields copied into doc["macos"] / doc["uac"] (declared in the index mapping, see
 # app.core.opensearch.MACOS_MAPPING_PROPERTIES / UAC_MAPPING_PROPERTIES).
 MACOS_ROW_FIELDS = (
@@ -4396,7 +4407,8 @@ MACOS_ROW_FIELDS = (
     "list_position", "list_modified", "subsystem", "category", "process_path", "euid", "log_type",
     "unified_event_type", "library", "boot_uuid", "tracev3_file",
     "staged_file_count", "staged_files", "credential_files", "staged_category_list", "staging_removed",
-    "first_event_id", "last_event_id", "trigger_path",
+    "first_event_id", "last_event_id", "trigger_path", "estimated_start_after", "estimated_start_before",
+    "estimated_removal_after", "estimated_removal_before",
 )
 UAC_ROW_FIELDS = (
     "artifact_family", "artifact_type", "source_file", "line_number", "message", "event_action", "timestamp_status",
@@ -4501,7 +4513,7 @@ def normalize_macos_row(doc: dict, row: dict, *, source_path: str = "", artifact
         if row.get("credential_files"):
             reasons.append("Credential files gathered: " + ", ".join(row["credential_files"][:20]))
         doc["suspicious_reasons"] = list(dict.fromkeys([*(doc.get("suspicious_reasons") or []), *(item for item in reasons if item)]))
-        doc["timestamp_precision"] = "page" if doc["@timestamp"] else "unknown"
+        doc["timestamp_precision"] = ("estimated" if row.get("estimated_start_after") else "page") if doc["@timestamp"] else "unknown"
     elif family == "macos_quarantine":
         data_url = row.get("data_url") or ""
         origin_url = row.get("origin_url") or ""
@@ -4552,6 +4564,14 @@ def normalize_macos_row(doc: dict, row: dict, *, source_path: str = "", artifact
         severity = _log_level_severity(row.get("severity")) or severity
         if row.get("package"):
             doc["package"] = {"name": row["package"], "version": row.get("package_version") or None}
+        if kind == "launchd_log" and severity == "info" and _LAUNCHD_STATE_CHATTER.search(str(row.get("message") or "")):
+            # Each job launchd runs writes a dozen state-machine lines (WILL_SPAWN, spawning,
+            # running, EXITED, not running...): on a busy Mac they made most of any minute of the
+            # Timeline and pushed out what happened. Kept for search, left off the Timeline; the
+            # line that names what was started ("Successfully spawned X because ...") and any
+            # abnormal exit stay on it.
+            doc["_preserve_timeline_include"] = True
+            doc["event"]["timeline_include"] = False
     _attach_host_fact(doc, row, artifact_type, source_path)
     if row.get("system_account"):
         doc["_preserve_timeline_include"] = True
