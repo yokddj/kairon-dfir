@@ -4379,7 +4379,8 @@ def normalize_netscaler_row(doc: dict, row: dict, *, source_path: str = "", arti
 
 _LAUNCHD_STATE_CHATTER = re.compile(
     r"^(?:\([^)]*\)\s*)?(?:<\w+>:\s*)?(?:"
-    r"internal event: |service state: |job state = |uncorking |created\s*$|shutting down\s*$|cleaning up\s*$|"
+    r"internal event: |service state: |job state = |uncorking |"
+    r"(?:created|shutting down|cleaning up)\s*(?:\[repeated [^\]]*\]\s*)?$|"
     r"launching: |xpcproxy spawned with pid|initialized endpoint|service stub initialized|"
     r"exited due to exit\(0\)|service inactive|removing service|"
     r"petrified|successfully spawned xpcproxy"
