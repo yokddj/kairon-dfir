@@ -1399,6 +1399,9 @@ def _evidence_scope_host_cached(db: Session, evidence_id: str, evidence_host_cac
     return result
 
 
+_KEY_VALUE_DUMP = re.compile(r"^[A-Za-z_][\w .-]{0,40}=[^|]*(?:\|\s*[A-Za-z_][\w .-]{0,40}=)")
+
+
 def _format_event_result(
     hit: dict[str, Any],
     *,
@@ -1449,7 +1452,12 @@ def _format_event_result(
     # record's message names the program that failed, which its raw dump does not.
     platform_row = any(isinstance(source.get(key), dict) for key in ("linux", "macos")) or bool(source.get("wer"))
     linux_message = (source.get("message") or event.get("message")) if platform_row else None
-    summary = str(linux_message or source.get("raw_summary") or event.get("message") or title)
+    # Any other row with a readable message of its own (a browser visit names the address) shows
+    # it rather than the "Browser=Safari | Profile=..." dump of its parsed columns.
+    raw_summary = str(source.get("raw_summary") or "")
+    if not linux_message and event.get("message") and _KEY_VALUE_DUMP.match(raw_summary):
+        linux_message = event.get("message")
+    summary = str(linux_message or raw_summary or event.get("message") or title)
     # Timelines recovered from a memory image (MemProcFS, Volatility) are indexed as events but come
     # from memory: without this the page labelled them Disk.
     artifact_type_value = str(artifact.get("type") or "").lower()

@@ -17,13 +17,18 @@ Two passes over the journal, each reading only the pages that can matter:
 FSEvents records carry no time. A row takes the write time of the page holding the folder's
 first record: the latest moment the staging can have started (the journal flushes pages within
 seconds to minutes). The event ids order everything exactly and are kept on the row.
+
+When the collection also holds a file listing with birth times (UAC's bodyfile), the time is
+narrowed with the files created just before and after in the same pages that still exist: a file's
+birth time is the time of its "created" record, so the nearest such neighbours on each side bound
+when the folder was filled and when it was removed (see ``_time_anchors``).
 """
 from __future__ import annotations
 
 import re
 import struct
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +42,8 @@ MAX_FILES_PER_ROOT = 20000
 # A stealer gathers everything in seconds to minutes. Credential files created in one folder over
 # more than this are a working folder (a test suite, a forensic workstation), not a theft.
 MAX_GATHERING_SECONDS = 6 * 3600
+# Files created in the pages around a staging folder, looked up in the bodyfile for their birth time.
+MAX_ANCHOR_CANDIDATES = 50000
 # Searched in the raw page bytes: lower-casing gigabytes of journal costs more than the search.
 # Each fragment is the part of a name whose case does not vary between browsers and tools
 # ("Cookies", "cookies.sqlite", "Cookies.binarycookies"; "Login Data"; "login.keychain-db").
@@ -70,6 +77,7 @@ class _Root:
     last_event_id: int = 0
     removal_page_written: str | None = None
     root_removed: bool = False
+    removal_event_id: int = 0
 
 
 def _absolute(path: str) -> str:
@@ -165,7 +173,7 @@ def _gathered_quickly(root: _Root) -> bool:
     return _seconds_between(root.first_page_written, root.last_trigger_written) <= MAX_GATHERING_SECONDS
 
 
-def _inventory(directory: Path, roots: dict[str, _Root]) -> None:
+def _inventory(directory: Path, roots: dict[str, _Root], anchors: dict[str, tuple[int, str | None]] | None = None) -> None:
     """Pass 2: every record under each staging root, oldest page first.
 
     A root whose folder already existed long before the first credential file reached it is a
@@ -194,9 +202,11 @@ def _inventory(directory: Path, roots: dict[str, _Root]) -> None:
         for record in iter_records(data, page_file=page.name, page_written=written):
             path = prefix + _absolute(record.path)
             lowered_path = path.lower()
+            matched = False
             for key, root in list(roots.items()):
                 if lowered_path != key and not lowered_path.startswith(key + "/"):
                     continue
+                matched = True
                 if key not in seen:
                     seen.add(key)
                     if _seconds_between(written, root.first_page_written) > MAX_GATHERING_SECONDS:
@@ -211,6 +221,7 @@ def _inventory(directory: Path, roots: dict[str, _Root]) -> None:
                     if "removed" in changes:
                         root.root_removed = True
                         root.removal_page_written = written
+                        root.removal_event_id = record.event_id
                     break
                 relative = path[len(root.path) + 1:]
                 if record.item_type != "folder" and ({"created", "modified", "renamed"} & set(changes)) and len(root.files) < MAX_FILES_PER_ROOT:
@@ -218,13 +229,103 @@ def _inventory(directory: Path, roots: dict[str, _Root]) -> None:
                 if "removed" in changes:
                     root.removed.add(relative)
                     root.removal_page_written = written
+                    root.removal_event_id = record.event_id
                 break
+            if not matched and anchors is not None and record.item_type == "file" and "created" in record.changes:
+                if path in anchors or len(anchors) < MAX_ANCHOR_CANDIDATES:
+                    # The last creation wins: a file's birth time belongs to its latest "created".
+                    anchors[path] = (record.event_id, written)
+
+
+def _bodyfile_for(directory: Path) -> Path | None:
+    """UAC's file listing next to the collected tree the journal was found in (``<uac>/[root]/...``)."""
+    for parent in directory.parents:
+        if parent.name == "[root]":
+            candidate = parent.parent / "bodyfile" / "bodyfile.txt"
+            return candidate if candidate.is_file() else None
+    return None
+
+
+def _time_anchors(bodyfile: Path | None, anchors: dict[str, tuple[int, str | None]]) -> list[tuple[int, datetime]]:
+    """(event id, time) pairs: files whose "created" record is in the journal and whose birth time
+    is in the listing. A birth time later than the page holding the record means the file was made
+    again afterwards (its birth belongs to a later record): it is not an anchor."""
+    if bodyfile is None or not anchors:
+        return []
+    wanted: dict[bytes, str] = {}
+    for path in anchors:
+        encoded = path.encode("utf-8")
+        wanted[encoded] = path
+        wanted[b"/System/Volumes/Data" + encoded] = path
+    found: list[tuple[int, datetime]] = []
+    try:
+        with bodyfile.open("rb") as handle:
+            for line in handle:
+                first = line.find(b"|")
+                if first < 0:
+                    continue
+                fields = line[first + 1:].rstrip(b"\r\n").rsplit(b"|", 9)
+                if len(fields) != 10:
+                    continue
+                path = wanted.get(fields[0])
+                if path is None:
+                    continue
+                try:
+                    seconds = int(float(fields[9]))
+                except ValueError:
+                    continue
+                if seconds <= 0:
+                    continue
+                event_id, page_written = anchors[path]
+                born = datetime.fromtimestamp(seconds, tz=timezone.utc)
+                try:
+                    if page_written and born > datetime.fromisoformat(page_written) + timedelta(seconds=1):
+                        continue
+                except ValueError:
+                    continue
+                found.append((event_id, born))
+    except OSError:
+        return []
+    found.sort()
+    return found
+
+
+def _bounds(anchors: list[tuple[int, datetime]], event_id: int, latest: str | None) -> tuple[datetime | None, datetime | None]:
+    """When the record with this event id was written: after the nearest anchor before it, before
+    the nearest anchor after it (or the page's write time)."""
+    upper: datetime | None = None
+    try:
+        upper = datetime.fromisoformat(latest) if latest else None
+    except ValueError:
+        upper = None
+    lower: datetime | None = None
+    for anchor_id, born in anchors:
+        if anchor_id <= event_id:
+            lower = born if lower is None or born > lower else lower
+        elif upper is None or born < upper:
+            upper = born
+            break
+    if lower is not None and upper is not None and lower > upper:
+        lower = None
+    return lower, upper
+
+
+def _clock(value: datetime | None) -> str:
+    return value.strftime("%H:%M:%S") if value else "?"
+
+
+def _span(lower: datetime, upper: datetime | None) -> str:
+    if upper is None or upper == lower:
+        return f"at {_clock(lower)} UTC" if upper == lower else f"after {_clock(lower)} UTC"
+    return f"between {_clock(lower)} and {_clock(upper)} UTC"
 
 
 def hunt_directory(directory: Path, source_path: str) -> list[dict[str, Any]]:
     roots = find_staging_roots(directory)
-    _inventory(directory, roots)
+    anchor_candidates: dict[str, tuple[int, str | None]] = {}
+    _inventory(directory, roots, anchor_candidates)
     roots = {key: root for key, root in roots.items() if root.files}
+    anchors = _time_anchors(_bodyfile_for(directory), anchor_candidates) if roots else []
     rows: list[dict[str, Any]] = []
     for root in sorted(roots.values(), key=lambda item: item.first_event_id):
         files = sorted(root.files, key=lambda name: root.files[name])
@@ -236,17 +337,36 @@ def hunt_directory(directory: Path, source_path: str) -> list[dict[str, Any]]:
         removed_all = root.root_removed or (bool(files) and all(name in root.removed for name in files))
         credential_files = sorted({name.rsplit("/", 1)[-1] for name in files if name.rsplit("/", 1)[-1].lower() in CREDENTIAL_STORE_NAMES | SECRET_FILE_NAMES})
         summary = ", ".join(f"{name.replace('_', ' ')} ({count})" for name, count in sorted(categories.items(), key=lambda item: -item[1]))
+        started_after, started_before = _bounds(anchors, root.first_event_id, root.first_page_written)
+        removed_after, removed_before = (
+            _bounds(anchors, root.removal_event_id, root.removal_page_written) if removed_all and root.removal_event_id else (None, None)
+        )
+        timing = ""
+        if started_after:
+            timing = f"; first written {_span(started_after, started_before)}"
+            if removed_after:
+                timing += f", removed {_span(removed_after, removed_before)}"
+            timing += " (estimated from neighbouring files' birth times)"
         message = (
             f"Staging folder {root.path}: {len(files)} files put there"
             + (f" - {summary}" if summary else "")
             + ("; the folder was removed afterwards" if removed_all else "")
+            + timing
         )
         rows.append({
             "artifact_family": ARTIFACT_FAMILY,
             "artifact_type": "fsevents_hunt",
             "event_action": "credential_staging_folder",
             "source_file": source_path,
-            "timestamp": root.first_page_written,
+            # The earliest moment the folder can have been filled when the neighbours tell it,
+            # otherwise the latest (the page's write time).
+            "timestamp": started_after.isoformat() if started_after else root.first_page_written,
+            "timestamp_status": "estimated_from_neighbours" if started_after else "fsevents_page_written",
+            "estimated_start_after": started_after.isoformat() if started_after else None,
+            "estimated_start_before": started_before.isoformat() if started_before else None,
+            "estimated_removal_after": removed_after.isoformat() if removed_after else None,
+            "estimated_removal_before": removed_before.isoformat() if removed_before else None,
+            "time_anchor_count": len(anchors),
             "file_path": root.path,
             "trigger_path": root.trigger,
             "staged_file_count": len(files),

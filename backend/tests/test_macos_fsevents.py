@@ -217,3 +217,59 @@ def test_staging_folder_becomes_a_named_detection(tmp_path: Path) -> None:
     assert document["file"]["path"] == "/private/tmp/4242"
     detection = tasks._builtin_detection_from_document(document)
     assert detection is not None and detection[0] == "infostealer_staging_folder"
+
+
+def test_staging_times_are_narrowed_with_neighbouring_files_birth_times(tmp_path: Path) -> None:
+    """Files created in the same pages that still exist give their birth time to their record:
+    the nearest on each side bound when the folder was first written to and when it was removed."""
+    import os
+
+    from app.ingest.macos.fsevents_hunt import parse_fsevents_hunt
+
+    directory = tmp_path / "uac" / "[root]/System/Volumes/Data/.fseventsd"
+    directory.mkdir(parents=True)
+    pages = {
+        "0000000000000200": (1_710_000_100, [
+            ("Users/alice/Documents/before.txt", 199, CREATED),
+            ("private/tmp/4242", 200, FOLDER_CREATED),
+            ("private/tmp/4242/Chromium/Default/Cookies", 201, CREATED),
+            ("private/tmp/4242/FileGrabber/id_ed25519", 202, CREATED),
+            ("Users/alice/Documents/after.txt", 203, CREATED),
+            # Made again later: its birth time is after this page and it is no anchor.
+            ("Users/alice/Documents/remade.txt", 204, CREATED),
+        ]),
+        "0000000000000300": (1_710_000_200, [
+            ("Users/alice/Documents/before_removal.txt", 299, CREATED),
+            ("private/tmp/4242", 300, FOLDER | 0x2),
+            ("Users/alice/Documents/after_removal.txt", 301, CREATED),
+        ]),
+    }
+    for name, (written, records) in pages.items():
+        page = directory / name
+        page.write_bytes(gzip.compress(_page(3, records)))
+        os.utime(page, (written, written))
+    listing = tmp_path / "uac" / "bodyfile"
+    listing.mkdir()
+    lines = [
+        ("/Users/alice/Documents/before.txt", 1_710_000_010),
+        ("/System/Volumes/Data/Users/alice/Documents/after.txt", 1_710_000_030),
+        ("/Users/alice/Documents/remade.txt", 1_720_000_000),
+        ("/Users/alice/Documents/before_removal.txt", 1_710_000_150),
+        ("/Users/alice/Documents/after_removal.txt", 1_710_000_160),
+    ]
+    (listing / "bodyfile.txt").write_text("".join(f"0|{path}|1|-rw-r--r--|501|20|1|{born}|{born}|{born}|{born}\n" for path, born in lines))
+
+    row = parse_fsevents_hunt(directory / "0000000000000200", source_path="[root]/System/Volumes/Data/.fseventsd/x")[0]
+    assert row["timestamp"] == "2024-03-09T16:00:10+00:00" and row["timestamp_status"] == "estimated_from_neighbours"
+    assert row["estimated_start_before"] == "2024-03-09T16:00:30+00:00"
+    assert row["estimated_removal_after"] == "2024-03-09T16:02:30+00:00"
+    assert row["estimated_removal_before"] == "2024-03-09T16:02:40+00:00"
+    assert "first written between 16:00:10 and 16:00:30 UTC, removed between 16:02:30 and 16:02:40 UTC" in row["message"]
+
+
+def test_without_a_listing_the_page_time_is_kept(tmp_path: Path) -> None:
+    from app.ingest.macos.fsevents_hunt import parse_fsevents_hunt
+
+    directory = _hunt_journal(tmp_path)
+    row = parse_fsevents_hunt(directory / "0000000000000100", source_path="x/y")[0]
+    assert row["timestamp_status"] == "fsevents_page_written" and row["estimated_start_after"] is None

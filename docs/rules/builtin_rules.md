@@ -210,7 +210,11 @@ the folder was removed. It is not raised for folders that are not a theft: throw
 profiles of automation tools (Playwright, Puppeteer, Selenium), archive tools' extraction folders,
 folders that gathered credential files over more than six hours, or that existed hours before the
 first one arrived (a project, a cache, an analyst's workspace). FSEvents records have no time: the
-event takes the write time of the page holding the folder's first record.
+event takes the write time of the page holding the folder's first record. When the collection also
+has a file listing with birth times (UAC's bodyfile), the files created just before and after in
+the same pages that still exist bound when the folder was first written to and when it was removed
+("first written between 10:02:10 and 10:02:12 UTC, removed between ..."); the event then takes the
+earliest of those times.
 
 ### 2. Service installation
 

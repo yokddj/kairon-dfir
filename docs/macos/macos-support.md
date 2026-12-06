@@ -81,6 +81,12 @@ first one, which keeps its exact text and time and gains `macos.repeat_count` an
 message stays; only the repeats' numbers are lost. On a test Mac this took 165,000 launchd lines
 to 56,000 rows and 100,000 wifi lines to 8,700.
 
+Each job launchd runs also writes a dozen lines of its state machine (`internal event: WILL_SPAWN`,
+`service state: running`, `uncorking ...`, `exited due to exit(0)`...). They stay searchable but
+are left off the Timeline, where they made most of every minute of a busy Mac. The line naming what
+was started (`Successfully spawned X because ...`), abnormal exits (a signal, a non-zero code) and
+every warning or error stay on it.
+
 ### Unified Logs
 
 The main log of a modern Mac (`/private/var/db/diagnostics/*.tracev3` with
@@ -136,7 +142,8 @@ hidden folder where credential files (browser stores, keychains, SSH keys, walle
 in a short burst, usually deleted after the upload. Each becomes one event and an **Infostealer
 Staging Folder** detection that lists what was put there by category and whether the folder was
 removed (see [builtin rules](../rules/builtin_rules.md), 1c). About 40 seconds for 25 million
-records.
+records. With UAC's bodyfile in the collection, the time is narrowed with the birth times of the
+files created around it that still exist (an estimate with both bounds, in the message).
 
 - Pages of versions 1, 2 and 3 (`1SLD`, `2SLD`, `3SLD`) are read.
 - Records have no time of their own. They are ordered by event id; the **page written** time is
