@@ -55,6 +55,15 @@ Then restart the backend and worker so the change takes effect.
 | Builtin rule | Severity | What it looks for | Evidence | Enabled by default |
 | --- | --- | --- | --- | --- |
 | Suspicious command line | inherits from event | Events with tag `suspicious_command` | EVTX and any normalized event with a suspicious tag | Yes |
+| Download And Execute Command | inherits from event (floor high) | `curl\|sh`, `bash -c "$(curl ...)"`, `iwr\|iex`, `mshta http`, `regsvr32 /i:http`, `certutil -urlcache` | Any event with `process.command_line`: shell history, auditd, UAC process list, launchd, Windows process creation, RunMRU | Yes |
+| Encoded Payload Executed | inherits from event (floor high) | base64/hex decoded and piped into an interpreter (ClickFix lure); the decoded command is added to the reasons | Same | Yes |
+| Reverse Shell Command | inherits from event (floor high) | `/dev/tcp`, `nc -e`, `socat exec`, python socket + pty | Same | Yes |
+| Credential Theft Command | inherits from event | fake AppleScript password prompt, `dscl -authonly`, `security find-generic-password -w`, browser Safe Storage, LSASS/SAM/NTDS dumping, `/etc/shadow` | Same | Yes |
+| Defense Evasion Command | inherits from event | Gatekeeper/SIP off, quarantine attribute removed, Defender disabled, auditd/SELinux/firewall stopped | Same | Yes |
+| Anti-Forensics Command | inherits from event | shell history wiped or disabled, logs cleared | Same | Yes |
+| Suspicious Persistence Entry | inherits from event | launchd job with an Apple-looking label running a non-Apple program, a script in a hidden/temporary folder, inline code; flagged Linux persistence (cron, systemd, ld.so.preload, PAM...) | `macos_launchd`, `linux_persistence` | Yes |
+| Browser Credential Store Staged | high | `Login Data`, `Cookies`, `Web Data`, `Local State`, `key4.db`, `logins.json` or extension storage copied into a temporary or hidden folder (infostealer staging) | UAC bodyfile (hunted at ingest), MFT/USN and any event with `file.path` | Yes |
+| Hidden Program In Staging Folder | high | dot-named program in `/tmp`, `/var/tmp`, `/dev/shm`, `/Users/Shared`, or a program in a hidden folder of `~/Library/Application Support` | UAC bodyfile (hunted at ingest) | Yes |
 | Service installation | inherits from event | Tags `persistence` + `service_install` | 4697 / 7045 and similar | Yes |
 | Scheduled task persistence | inherits from event | Tags `scheduled_task` + `persistence` | 4698 / 4702 / TaskScheduler | Yes |
 | Scheduled Task PowerShell Encoded | inherits from event | tasks with PowerShell encoded | Task Scheduler XML/CSV | Yes |
@@ -165,6 +174,30 @@ Then restart the backend and worker so the change takes effect.
 - **Match example**: `powershell.exe -enc ...`
 - **Possible false positives**: legitimate administration, defensive scripting, or corporate automation
 - **How to investigate it**: review the command line, user, host, parent process, and execution time
+
+### 1b. Command-line tradecraft (all platforms)
+
+`app.analysis.command_line` classifies every `process.command_line` once, whatever produced it
+(bash/zsh history on Linux and macOS, auditd execve, UAC's process list, launchd jobs, Windows
+4688/Sysmon, RunMRU). Inline base64 (including PowerShell `-EncodedCommand`, UTF-16LE) is decoded
+and classified too, so a ClickFix lure (`echo <base64> | base64 -D | zsh`) is reported with the
+command it really ran. The quoted pattern given to search tools (`grep 'curl|sh'`, `log show
+--predicate ...`) is ignored. Download-and-execute from a short list of official installers
+(Homebrew, rustup, nvm, oh-my-zsh, Docker, uv...) is kept as a low reason with no detection.
+
+The match names the detection (Download And Execute Command, Encoded Payload Executed, Reverse
+Shell Command, Credential Theft Command, Defense Evasion Command, Anti-Forensics Command) and sets a
+severity floor: high matches score at least 80, medium at least 50.
+
+### 1c. Infostealer staging and hidden programs
+
+Stealers copy the browser's credential databases and wallet-extension storage into a staging
+folder before uploading them; the copies stay in the file listing after the malware is gone.
+`app.analysis.staging` recognises them in temporary, shared or hidden folders on Windows, macOS
+and Linux (another collection extracted on an analysis workstation, `.../[root]/...`, test-suite
+folders and the browsers' own code-sign clones are ignored). UAC's bodyfile is hunted at ingest
+(`app.ingest.uac.bodyfile_hunt`, ~18 s for 3 million lines): only the matching lines become
+events, timed by the file's birth time; the whole listing is still searched on demand.
 
 ### 2. Service installation
 

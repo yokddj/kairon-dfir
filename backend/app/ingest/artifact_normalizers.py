@@ -4220,6 +4220,9 @@ def normalize_linux_row(doc: dict, row: dict, *, source_path: str = "", artifact
         # A flagged line is a lead for review, never a confirmed detection. Any entry in
         # ld.so.preload is unusual in itself; an unusual path there is worse.
         indicators = set(linux_data.get("suspicious_indicators") or [])
+        if indicators:
+            doc["tags"] = list(dict.fromkeys([*(doc.get("tags") or []), "persistence", "suspicious_persistence"]))
+            doc["suspicious_reasons"] = list(dict.fromkeys([*(doc.get("suspicious_reasons") or []), *(f"persistence: {item.replace('_', ' ')}" for item in sorted(indicators))]))
         if "unusual_preload_path" in indicators:
             event_severity = "high"
         elif indicators:
@@ -4399,7 +4402,7 @@ UAC_ROW_FIELDS = (
     "memory_percent", "command_line", "executable", "process_name", "process_start", "network_protocol", "local_ip",
     "local_port", "remote_ip", "remote_port", "connection_state", "launchd_label", "exit_status", "running",
     "terminal", "remote_host", "session_end", "session_state", "package", "package_version", "package_manager",
-    "fact_type",
+    "fact_type", "hunt_indicator", "credential_store", "extension_id", "file_mode", "file_uid",
 )
 _MACOS_SEVERITY_FLOOR = {"login_failed": "low"}
 
@@ -4480,8 +4483,12 @@ def normalize_macos_row(doc: dict, row: dict, *, source_path: str = "", artifact
         doc["process"]["command_line"] = row.get("command_line") or None
         tags.append("persistence")
         if row.get("suspicious_indicators"):
-            # Leads for review, never a confirmed detection.
-            severity = "medium"
+            # Leads for review: medium, high for the shapes of a disguised or hidden job.
+            from app.ingest.macos.launchd import HIGH_INDICATORS as LAUNCHD_HIGH_INDICATORS
+
+            severity = "high" if set(row["suspicious_indicators"]) & LAUNCHD_HIGH_INDICATORS else "medium"
+            tags.append("suspicious_persistence")
+            doc["suspicious_reasons"] = list(dict.fromkeys([*(doc.get("suspicious_reasons") or []), *(f"launchd: {item.replace('_', ' ')}" for item in row["suspicious_indicators"])]))
     elif family == "macos_quarantine":
         data_url = row.get("data_url") or ""
         origin_url = row.get("origin_url") or ""
@@ -4608,6 +4615,29 @@ def normalize_uac_row(doc: dict, row: dict, *, source_path: str = "", artifact_t
         doc["process"]["name"] = None
     elif kind in {"software_update", "package_inventory"}:
         doc["package"] = {"name": row.get("package"), "version": row.get("package_version") or None, "manager": row.get("package_manager") or None}
+    elif kind == "bodyfile_hunt":
+        # A lead from the file listing (app.ingest.uac.bodyfile_hunt): staged credentials, hidden programs.
+        file_path = str(row.get("file_path") or "")
+        doc["event"]["category"] = "file"
+        doc["event"]["type"] = row.get("event_action") or "bodyfile_hunt"
+        doc["file"].update({
+            "path": file_path or None,
+            "name": file_path.rsplit("/", 1)[-1] or None,
+            "parent_path": file_path.rsplit("/", 1)[0] if "/" in file_path else None,
+            "size": row.get("file_size"),
+            "created": row.get("file_crtime"),
+            "modified": row.get("file_mtime"),
+            "accessed": row.get("file_atime"),
+            "changed": row.get("file_ctime"),
+        })
+        doc["process"]["name"] = None
+        if row.get("file_uid") not in (None, ""):
+            doc["user"]["id"] = str(row["file_uid"])
+        indicator = str(row.get("hunt_indicator") or "")
+        tag = {"credential_store_staged": "credential_store_staged", "extension_data_staged": "credential_store_staged", "hidden_program": "hidden_program"}.get(indicator)
+        doc["tags"] = list(dict.fromkeys([*(doc.get("tags") or []), "suspicious_path", *([tag] if tag else []), *(["credential_access"] if tag == "credential_store_staged" else [])]))
+        doc["suspicious_reasons"] = list(dict.fromkeys([*(doc.get("suspicious_reasons") or []), str(row.get("message") or "")]))
+        doc["event"]["severity"] = "high"
     _attach_host_fact(doc, row, artifact_type, source_path)
     # A connection, a loaded job or an installed package is timed by the acquisition itself: kept
     # searchable, left off the timeline. Process start times and logins are real events.

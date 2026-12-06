@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from dateutil import parser as date_parser
 
+from app.analysis.command_line import SEVERITY_SCORE_FLOOR, assess_command
+from app.analysis.staging import executed_from_hidden_location, staged_credential_store
 from app.core.rules import load_suspicious_keywords
 from app.ingest.browser.detector import looks_like_browser_artifact
 from app.ingest.browser.normalizer import normalize_browser_event
@@ -1523,6 +1525,9 @@ def _drop_routine_windows_tags(tags: set[str], windows: dict) -> None:
         tags.difference_update({"rdp", "remote_access"})
 
 
+_EXECUTION_ARTIFACTS = frozenset({"macos_ul_app_execution", "uac_live_response", "linux_audit", "linux_sysmon", "evtx", "sysmon", "prefetch", "amcache"})
+
+
 def _apply_suspicious_tags(document: dict) -> dict:
     tags = set(document.get("tags", []))
     suspicious_reasons = set(str(item) for item in (document.get("suspicious_reasons") or []) if item)
@@ -1548,6 +1553,39 @@ def _apply_suspicious_tags(document: dict) -> dict:
     for pattern in SUSPICIOUS_RULES.get("paths", []):
         if file_path and pattern.lower() in file_path.lower():
             tags.add("suspicious_path")
+    # A browser credential store copied into a temporary or hidden folder: infostealer staging, in
+    # any file listing (MFT, USN, bodyfile, Velociraptor), see app.analysis.staging.
+    staged_store = staged_credential_store(file_path) if file_path else None
+    if staged_store and "credential_store_staged" not in tags:
+        tags.update({"credential_store_staged", "credential_access", "suspicious_path"})
+        document["suspicious_reasons"] = list(dict.fromkeys([*(document.get("suspicious_reasons") or []), f"Browser credential store '{staged_store}' found in a staging folder: {file_path}"]))
+    # A program that ran from a hiding place (/tmp/.name, a hidden Application Support folder,
+    # /dev/shm). Execution records only: every log line such a process writes is not a new lead.
+    process_path = (document.get("process", {}) or {}).get("path") or ""
+    artifact_kind = str((document.get("artifact", {}) or {}).get("type") or "")
+    if process_path and "hidden_program" not in tags and (
+        artifact_kind in _EXECUTION_ARTIFACTS or str((document.get("event", {}) or {}).get("category") or "") == "process"
+    ):
+        hiding = executed_from_hidden_location(process_path)
+        if hiding:
+            tags.update({"hidden_program", "suspicious_path"})
+            document["suspicious_reasons"] = list(dict.fromkeys([*(document.get("suspicious_reasons") or []), f"{hiding}: {process_path}"]))
+    # Attacker tradecraft in the command, whatever the platform (see app.analysis.command_line).
+    command_assessment = assess_command(command_line)
+    score_floor = 0
+    if command_assessment:
+        if command_assessment.severity != "low":
+            # Low is a well-known official installer: the reason is kept, nothing is raised.
+            tags.update({"suspicious_command", "command_tradecraft"})
+            tags.update(command_assessment.tags)
+        reasons_list = list(document.get("suspicious_reasons") or [])
+        for reason in command_assessment.reasons:
+            if reason not in reasons_list:
+                reasons_list.append(reason)
+        document["suspicious_reasons"] = reasons_list
+        score_floor = SEVERITY_SCORE_FLOOR.get(command_assessment.severity or "", 0)
+    if {"credential_store_staged", "hidden_program"} & tags:
+        score_floor = max(score_floor, SEVERITY_SCORE_FLOOR["high"])
 
     if event_id in (4697, 7045):
         tags.update({"service_install", "persistence"})
@@ -1564,12 +1602,12 @@ def _apply_suspicious_tags(document: dict) -> dict:
 
     document["tags"] = sorted(tags)
     if document.get("_preserve_risk_score"):
-        adjusted_score = int(document.get("risk_score") or 0)
+        adjusted_score = max(int(document.get("risk_score") or 0), score_floor)
         document["risk_score"] = adjusted_score
         document["event"]["severity"] = risk_score_to_severity(adjusted_score)
         return document
     base_score = severity_to_risk_score(document["event"]["severity"])
-    adjusted_score = apply_tag_risk_adjustments(base_score, document["tags"])
+    adjusted_score = max(apply_tag_risk_adjustments(base_score, document["tags"]), score_floor)
     document["risk_score"] = adjusted_score
     document["event"]["severity"] = risk_score_to_severity(adjusted_score)
     return document
@@ -1662,6 +1700,8 @@ def _known_good_update_context(document: dict) -> bool:
 
 def _command_is_strongly_suspicious(command: str | None) -> bool:
     lowered = _text_lower(command)
+    if assess_command(command).severity == "high":
+        return True
     return any(
         token in lowered
         for token in (

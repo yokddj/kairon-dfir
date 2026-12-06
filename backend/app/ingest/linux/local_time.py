@@ -4,8 +4,11 @@ Most Linux logs write the host's *local* time with no zone (``2016-04-03 18:15:1
 lines write no year either (``Apr  3 18:15:13``). Parsers stamp such lines provisionally as UTC and
 mark them ``assumed_utc`` or ``assumed_year_utc``. This module then corrects them, per host:
 
-* **Time zone.** The host's zone comes from ``/etc/timezone`` or the ``/etc/localtime`` TZif file of
-  the same evidence. Local times are converted with it, daylight saving included.
+* **Time zone.** The host's zone comes from ``/etc/timezone`` or ``/etc/localtime`` of the same
+  evidence (``/private/etc`` on macOS): the TZif file itself or, when the collection kept only the
+  symbolic link (``localtime -> /usr/share/zoneinfo/Europe/Madrid``, usually dangling once
+  extracted), the zone named by its target. Local times are converted with it, daylight saving
+  included.
 * **Year.** Every line was written while the machine was running. ``wtmp`` records each boot and
   shutdown with an exact UTC time, so the year chosen is the one in which the line falls inside a
   boot-to-shutdown interval. Without ``wtmp``, or when no candidate fits, the year comes from the
@@ -85,23 +88,59 @@ def _evidence_root(path: Path) -> Path | None:
                 return None
             if (candidate / "etc").is_dir() and (candidate / "var").is_dir():
                 return candidate
+            # macOS keeps both under /private (/etc and /var are links to them).
+            if (candidate / "private" / "etc").is_dir() and (candidate / "private" / "var").is_dir():
+                return candidate
     except OSError:
         return None
     return None
 
 
-def _read_zone(root: Path) -> tuple[tzinfo | None, str | None]:
+def _zone_from_link_target(target: str) -> tuple[tzinfo | None, str | None]:
+    """The zone a ``localtime`` link names (``/var/db/timezone/zoneinfo/Europe/Madrid`` -> Europe/Madrid)."""
+    marker = "zoneinfo/"
+    index = target.rfind(marker)
+    if index < 0:
+        return None, None
+    name = target[index + len(marker):].strip("/")
+    for prefix in ("posix/", "right/"):
+        name = name.removeprefix(prefix)
+    if not name or ".." in name:
+        return None, None
     try:
-        named = root / "etc" / "timezone"
+        return ZoneInfo(name), name
+    except (ZoneInfoNotFoundError, ValueError):
+        return None, None
+
+
+def _read_zone(root: Path) -> tuple[tzinfo | None, str | None]:
+    for etc in (root / "etc", root / "private" / "etc"):
+        zone, name = _read_zone_in(etc)
+        if zone is not None:
+            return zone, name
+    return None, None
+
+
+def _read_zone_in(etc: Path) -> tuple[tzinfo | None, str | None]:
+    try:
+        named = etc / "timezone"
         if named.is_file():
             name = named.read_text(encoding="utf-8", errors="replace").strip().splitlines()[0].strip()
             if name:
                 return ZoneInfo(name), name
     except (OSError, IndexError, ValueError, ZoneInfoNotFoundError):
         pass
+    binary = etc / "localtime"
     try:
-        binary = root / "etc" / "localtime"
-        if binary.is_file() and binary.stat().st_size < 1_000_000:
+        if binary.is_symlink():
+            # Read the link's text, never follow it: an absolute target would leave the evidence.
+            zone, name = _zone_from_link_target(str(binary.readlink()))
+            if zone is not None:
+                return zone, name
+    except (OSError, ValueError):
+        pass
+    try:
+        if binary.is_file() and not binary.is_symlink() and binary.stat().st_size < 1_000_000:
             with binary.open("rb") as handle:
                 if handle.read(4) == b"TZif":
                     handle.seek(0)
@@ -161,8 +200,16 @@ def _host_clock_for_root(root: str) -> HostClock:
 
 
 def host_clock_for(path: Path) -> HostClock:
+    """The host's clock from its own files, or from the time zone UAC recorded when they say none."""
     root = _evidence_root(path)
-    return _host_clock_for_root(str(root)) if root else HostClock()
+    clock = _host_clock_for_root(str(root)) if root else HostClock()
+    if clock.zone is None:
+        from app.ingest.uac.collection import uac_host_clock
+
+        recorded = uac_host_clock(path)
+        if recorded.zone is not None:
+            clock = HostClock(zone=recorded.zone, zone_name=recorded.zone_name, uptime=clock.uptime)
+    return clock
 
 
 def file_reference_time(path: Path) -> datetime:

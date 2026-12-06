@@ -130,6 +130,10 @@ def _normalize_windows_path(value: str | None) -> str | None:
         if decoded == text:
             break
         text = decoded
+    if text.startswith(("/", "~")) and "\\" not in text:
+        # A macOS or Linux path stays as it is: "\\Users\\alex\\Downloads" neither reads as the
+        # Mac's path nor matches anything searched with forward slashes.
+        return _clean(text)
     text = text.replace("/", "\\").strip()
     return _clean(text)
 
@@ -158,6 +162,18 @@ def _derive_browser_name(raw_name: str | None, source_path: str | None, artifact
         text = str(candidate or "").lower()
         if "brave" in text:
             return "Brave"
+        if "safari" in text:
+            return "Safari"
+        if "vivaldi" in text:
+            return "Vivaldi"
+        if "opera" in text:
+            return "Opera"
+        if "yandex" in text:
+            return "Yandex"
+        if "/arc/" in text.replace("\\", "/") or "company.thebrowser" in text:
+            return "Arc"
+        if "perplexity/comet" in text.replace("\\", "/"):
+            return "Comet"
         if "firefox" in text or "places.sqlite" in text:
             return "Firefox"
         if "msedge" in text or "edge" in text:
@@ -166,6 +182,11 @@ def _derive_browser_name(raw_name: str | None, source_path: str | None, artifact
             return "Internet Explorer"
         if "chrome" in text:
             return "Chrome"
+        if "chromium" in text:
+            return "Chromium"
+    # A parser that knows its browser said so: keep its word rather than "Unknown".
+    if raw_name and str(raw_name).strip() and str(raw_name).strip().lower() != "unknown":
+        return str(raw_name).strip()
     return "Unknown"
 
 
@@ -448,7 +469,8 @@ def _apply_download_suspicion(*, document: dict, url_domain: str | None, url_ful
     if any(token in lower_domain or token in lower_url for token in REMOTE_ACCESS_TOOLS):
         tags.add("remote_access_tool")
     if file_path:
-        path_reasons = detect_suspicious_path(file_path)
+        # Downloads is where every browser saves by default: not a signal for a browser download.
+        path_reasons = [reason for reason in detect_suspicious_path(file_path) if reason != "downloads_path"]
         if path_reasons:
             tags.update({"suspicious", "suspicious_path"})
             reasons.update(f"Browser download to suspicious path: {reason}" for reason in path_reasons)

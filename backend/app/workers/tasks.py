@@ -4365,7 +4365,7 @@ def _builtin_detection_from_document(document: dict) -> tuple[str, str, str, str
             return None if "executable_downloaded" in disabled_rules else ("executable_downloaded", "Executable Downloaded", severity, "Browser download points to an executable or installer.")
         if "archive_download" in browser_tags and "cloud_storage" in browser_tags:
             return None if "archive_downloaded_from_file_sharing" in disabled_rules else ("archive_downloaded_from_file_sharing", "Archive Downloaded From File Sharing", severity, "Archive download came from a file-sharing or cloud-storage service.")
-        if "suspicious_path" in browser_tags and any(token in target_path for token in ["\\downloads\\", "\\appdata\\", "\\temp\\", "\\desktop\\", "\\users\\public\\", "\\programdata\\"]):
+        if "suspicious_path" in browser_tags and any(token in target_path.replace("/", "\\") for token in ["\\appdata\\", "\\temp\\", "\\desktop\\", "\\users\\public\\", "\\programdata\\", "\\tmp\\", "\\var\\folders\\", "\\users\\shared\\", "\\dev\\shm\\"]):
             return None if "browser_download_to_suspicious_path" in disabled_rules else ("browser_download_to_suspicious_path", "Browser Download To Suspicious Path", severity, "Browser download landed in a suspicious user-writable path.")
         if any("raw ip address" in reason.lower() for reason in document.get("suspicious_reasons", [])):
             return None if "download_from_raw_ip" in disabled_rules else ("download_from_raw_ip", "Download From Raw IP", severity, "Browser download originated from a raw IP URL.")
@@ -4566,6 +4566,19 @@ def _builtin_detection_from_document(document: dict) -> tuple[str, str, str, str
     target_path = str((document.get("file", {}) or {}).get("path") or "").lower()
     if {"executable", "script"} & tags and "suspicious_path" in tags and any(token in target_path for token in ["\\downloads\\", "\\appdata\\", "\\temp\\", "\\users\\public\\", "\\programdata\\", "\\desktop\\"]):
         return None if "executable_in_downloads" in disabled_rules else ("executable_in_downloads", "Executable in Downloads", severity, "Executable or script observed in a suspicious user-writable path.")
+    if "credential_store_staged" in tags:
+        return None if "browser_credential_store_staged" in disabled_rules else ("browser_credential_store_staged", "Browser Credential Store Staged", severity, "A browser credential store or extension storage was copied into a temporary or hidden folder (infostealer staging).")
+    if "hidden_program" in tags:
+        return None if "hidden_program_in_staging_folder" in disabled_rules else ("hidden_program_in_staging_folder", "Hidden Program In Staging Folder", severity, "A program hides in a temporary folder or a hidden Application Support folder.")
+    if "suspicious_persistence" in tags:
+        return None if "suspicious_persistence_entry" in disabled_rules else ("suspicious_persistence_entry", "Suspicious Persistence Entry", severity, "Persistence entry with suspicious properties (disguised name, hidden or temporary program, inline code).")
+    if "command_tradecraft" in tags:
+        # Set by app.analysis.command_line: name what the command did rather than "suspicious".
+        for rule_key, rule_name, rule_tags, rule_message in _COMMAND_TRADECRAFT_DETECTIONS:
+            if rule_tags <= tags:
+                if rule_key in disabled_rules:
+                    return None
+                return (rule_key, rule_name, severity, rule_message)
     if "suspicious_command" in tags:
         return None if "suspicious_command_line" in disabled_rules else ("suspicious_command_line", "Suspicious command line", severity, "Suspicious command line observed in normalized event.")
     if "persistence" in tags and "service_install" in tags:
@@ -4583,11 +4596,23 @@ def _builtin_detection_from_document(document: dict) -> tuple[str, str, str, str
     return None
 
 
+# Command-line tradecraft (app.analysis.command_line), most specific first: (key, name, tags required, message).
+_COMMAND_TRADECRAFT_DETECTIONS: tuple[tuple[str, str, frozenset[str], str], ...] = (
+    ("reverse_shell_command", "Reverse Shell Command", frozenset({"reverse_shell"}), "A command binds a shell to a network connection."),
+    ("encoded_payload_executed", "Encoded Payload Executed", frozenset({"encoded_command", "obfuscation"}), "An encoded payload was decoded and run by an interpreter (ClickFix-style lure); the decoded command is in the reasons."),
+    ("download_and_execute_command", "Download And Execute Command", frozenset({"download_cradle"}), "Code downloaded from the network was executed directly."),
+    ("credential_theft_command", "Credential Theft Command", frozenset({"credential_access"}), "A command phishes, validates, reads or dumps credentials."),
+    ("defense_evasion_command", "Defense Evasion Command", frozenset({"defense_evasion"}), "A command disables or bypasses a security control."),
+    ("anti_forensics_command", "Anti-Forensics Command", frozenset({"anti_forensics"}), "A command erases shell history or logs."),
+)
+
+
 # Tags the normalizers set when they see attacker-relevant behaviour.
 _SECURITY_SIGNAL_TAGS = frozenset({
     "suspicious_command", "suspicious_path", "lolbin", "credential_access", "persistence", "lateral_movement_candidate",
     "possible_exfiltration", "defender_tampering", "anti_forensics", "remote_access_tool", "double_extension", "recon",
-    "encoded_command", "download_cradle", "detection",
+    "encoded_command", "download_cradle", "detection", "suspicious_persistence", "command_tradecraft", "reverse_shell",
+    "defense_evasion", "credential_store_staged", "hidden_program",
 })
 
 

@@ -5,7 +5,7 @@
   (``Installed "Name" (version)``) and package receipts are marked as such; continuation lines
   are folded into the line they continue.
 * ``/private/var/log/com.apple.xpc.launchd/launchd.log``: ISO local times, read by the generic log
-  parser; folded like wifi.log (see collapse_repeats).
+  parser, converted to UTC with the host's zone like wifi.log, and folded (see collapse_repeats).
 * ``/private/var/log/wifi.log`` (and rotated ``.bz2`` copies): ``Thu Jan  2 10:00:00.123 message``,
   local time with no year or zone. The year and zone are resolved like any year-less Linux log
   (see app.ingest.linux.local_time), with UAC's recorded time zone as a fallback.
@@ -178,7 +178,7 @@ def parse_wifi_log(path: Path, *, source_path: str) -> list[dict[str, Any]]:
 
 
 def parse_launchd_log(path: Path, *, source_path: str) -> list[dict[str, Any]]:
-    """launchd's own log, read by the generic log parser (ISO local times, levels), then folded."""
+    """launchd's own log, read by the generic log parser (ISO local times made UTC with the host's zone, levels), then folded."""
     from app.ingest.linux.dispatch import parse_linux_artifact_file
 
     rows = parse_linux_artifact_file(path, parser="linux_generic_raw", artifact_type="generic_log", source_path=source_path)

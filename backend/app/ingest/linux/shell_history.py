@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-_ZSH_EXTENDED_RE = re.compile(r"^:\s*(\d+):\d+;(.*)$")
+_ZSH_EXTENDED_RE = re.compile(r"^:\s*(\d+):\d+;(.*)$", re.DOTALL)
 # bash writes "#<epoch seconds>" before each command when HISTTIMEFORMAT is set; bash itself reads a
 # comment line starting with a digit as the next command's time.
 _BASH_TIMESTAMP_RE = re.compile(r"^#(\d{1,12})$")
@@ -112,8 +112,9 @@ def _epoch_iso(value: str) -> str | None:
 
 def _infer_username(source_path: str) -> str | None:
     path_str = str(source_path).replace("\\", "/")
-    match = re.search(r"/home/([^/]+)/", path_str)
-    if match:
+    # /home/<user> on Linux, /Users/<user> on macOS.
+    match = re.search(r"/(?:home|Users)/([^/]+)/", path_str)
+    if match and match.group(1) != "Shared":
         return match.group(1)
     match = re.search(r"/root/", path_str)
     if match:
@@ -128,8 +129,72 @@ def _detect_shell_type(source_path: str) -> str:
     return "bash"
 
 
+_ZSH_META = 0x83
+
+
+def unmetafy_zsh(raw: bytes) -> bytes:
+    """Undo zsh's history encoding: bytes 0x83-0xA2 and NUL are stored as 0x83 then byte ^ 0x20.
+
+    Read as plain UTF-8, every accented letter or emoji of a zsh history turns into mojibake
+    ("está" -> "estÃ\ufffd"), and searches for the real text fail.
+    """
+    if bytes([_ZSH_META]) not in raw:
+        return raw
+    out = bytearray()
+    index = 0
+    length = len(raw)
+    while index < length:
+        byte = raw[index]
+        if byte == _ZSH_META and index + 1 < length:
+            out.append(raw[index + 1] ^ 0x20)
+            index += 2
+            continue
+        out.append(byte)
+        index += 1
+    return bytes(out)
+
+
+def _continues(line: str) -> bool:
+    """A history line ending in an odd number of backslashes goes on in the next line."""
+    stripped = line.rstrip("\r")
+    trailing = len(stripped) - len(stripped.rstrip("\\"))
+    return trailing % 2 == 1
+
+
+def _logical_lines(content: str, shell_type: str) -> list[tuple[int, str]]:
+    """(first line number, text) of each history entry, multi-line commands joined.
+
+    Both shells store a command typed over several lines (``cmd \\`` then Enter) as several file
+    lines, each but the last ending in a backslash; zsh's extended format stamps only the first.
+    Read one by one, each piece became its own "command" (a lone ``\\``, a stray pipe), the time
+    was lost for all but the first, and nothing could match the command as it ran.
+    """
+    entries: list[tuple[int, str]] = []
+    pending: list[str] = []
+    start = 0
+    for line_number, line in enumerate(content.splitlines(), start=1):
+        if pending:
+            new_entry = shell_type == "zsh" and _ZSH_EXTENDED_RE.match(line.strip())
+            if not new_entry:
+                pending.append(line)
+                if not _continues(line):
+                    entries.append((start, "\n".join(pending)))
+                    pending = []
+                continue
+            entries.append((start, "\n".join(pending)))
+            pending = []
+        if _continues(line):
+            pending = [line]
+            start = line_number
+            continue
+        entries.append((line_number, line))
+    if pending:
+        entries.append((start, "\n".join(pending)))
+    return entries
+
+
 def parse_shell_history(
-    content: str,
+    content: str | bytes,
     *,
     source_path: str = "",
     username: str | None = None,
@@ -137,9 +202,11 @@ def parse_shell_history(
     results: list[dict] = []
     inferred_user = username or _infer_username(source_path)
     shell_type = _detect_shell_type(source_path)
+    if isinstance(content, bytes):
+        content = (unmetafy_zsh(content) if shell_type == "zsh" else content).decode("utf-8", errors="replace")
     current_timestamp = None
 
-    for line_number, line in enumerate(content.splitlines(), start=1):
+    for line_number, line in _logical_lines(content, shell_type):
         stripped = line.strip()
         if not stripped:
             current_timestamp = None
