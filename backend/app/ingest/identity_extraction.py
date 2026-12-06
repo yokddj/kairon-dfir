@@ -19,10 +19,12 @@ HOST_FIELDS = [
 ]
 
 USER_PATH_RE = re.compile(r"[A-Za-z]:\\Users\\([^\\]+)\\", re.IGNORECASE)
+# macOS (/Users/<name>/) and Linux (/home/<name>/) homes, also inside a collection ("[root]/Users/...").
+POSIX_USER_PATH_RE = re.compile(r"(?:^|/|\])(?:Users|home)/([^/]+)/")
 SID_RE = re.compile(r"^S-\d-\d+-(\d+-){1,14}\d+$", re.IGNORECASE)
 INVALID_USERNAME_VALUES = {"", "-", "n/a", "na", "unknown", "null", "none"}
 SYSTEM_USERS = {"system", "local service", "network service"}
-NON_PERSON_PATH_USERS = {"public", "default", "default user", "all users"}
+NON_PERSON_PATH_USERS = {"public", "default", "default user", "all users", "shared", "guest"}
 INVALID_HOST_VALUES = {"", "unknown", "n/a", "na", "none", "localhost"}
 
 
@@ -56,7 +58,7 @@ def is_valid_username(value: str | None) -> bool:
 def extract_user_from_path(path: str | None) -> str | None:
     if not path:
         return None
-    match = USER_PATH_RE.search(path)
+    match = USER_PATH_RE.search(path) or POSIX_USER_PATH_RE.search(path)
     if not match:
         return None
     candidate = match.group(1)

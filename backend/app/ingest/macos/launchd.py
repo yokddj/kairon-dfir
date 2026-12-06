@@ -5,9 +5,11 @@ One row per plist with what launchd would run (``Program`` / ``ProgramArguments`
 whom. The row time is the plist's modification time, which on a collected copy is the time the job
 was written (installed or last changed) -- not when it ran.
 
-A few properties of the job are flagged as leads for review, never as detections: a program in a
-world-writable or temporary location, a program in a hidden directory, and a shell or script
-interpreter given its code inline on the command line.
+A few properties of the job are flagged as leads for review: a program in a world-writable or
+temporary location, a program in a hidden directory, a shell or script interpreter given its code
+inline or running a script kept in a hidden or temporary directory, and an Apple-looking label
+(``com.apple.*``) on a job that runs something Apple does not ship (the disguise macOS stealers use
+for their LaunchDaemons). A flagged job becomes a "Suspicious Persistence Entry" detection.
 """
 from __future__ import annotations
 
@@ -60,7 +62,18 @@ def _schedule_summary(plist: dict[str, Any]) -> list[str]:
     return triggers
 
 
-def suspicious_indicators(program: str, arguments: list[str]) -> list[str]:
+_SCRIPT_INTERPRETERS = {"sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "osascript", "python", "python3", "perl", "ruby", "node", "php"}
+_USER_WRITABLE_PREFIXES = ("/users/",) + _TEMP_PREFIXES
+_APPLE_HOME_PREFIXES = ("/system/", "/usr/", "/library/apple/", "/applications/")
+# Indicators that, alone, make a job worth an analyst's look now rather than in a review pass.
+HIGH_INDICATORS = frozenset({"apple_label_impersonation", "script_in_hidden_directory", "program_in_temporary_or_shared_location"})
+
+
+def _paths(arguments: list[str]) -> list[str]:
+    return [argument for argument in arguments if argument.startswith(("/", "~"))]
+
+
+def suspicious_indicators(program: str, arguments: list[str], *, label: str = "") -> list[str]:
     indicators = []
     lowered = program.lower()
     if lowered.startswith(_TEMP_PREFIXES):
@@ -71,7 +84,26 @@ def suspicious_indicators(program: str, arguments: list[str]) -> list[str]:
     flags = _INLINE_INTERPRETERS.get(interpreter)
     if flags and any(argument in flags for argument in arguments[1:]):
         indicators.append("inline_interpreter_code")
-    return indicators
+    if interpreter in _SCRIPT_INTERPRETERS:
+        # The interpreter is the system's; what it runs is the program that matters.
+        for script in _paths(arguments[1:]):
+            if _HIDDEN_COMPONENT_RE.search(script) or Path(script).name.startswith("."):
+                indicators.append("script_in_hidden_directory")
+                break
+            if script.lower().startswith(_TEMP_PREFIXES):
+                indicators.append("script_in_temporary_or_shared_location")
+                break
+    if program and label.lower().startswith("com.apple."):
+        # Apple's own jobs run Apple's binaries. An Apple-looking label running an interpreter or
+        # anything under a home, a temporary directory or a hidden folder is a disguise.
+        targets = [program, *_paths(arguments[1:])]
+        foreign = any(
+            target.lower().startswith(_USER_WRITABLE_PREFIXES) or _HIDDEN_COMPONENT_RE.search(target)
+            for target in targets
+        ) or interpreter in _SCRIPT_INTERPRETERS or not lowered.startswith(_APPLE_HOME_PREFIXES + ("/bin/", "/sbin/"))
+        if foreign:
+            indicators.append("apple_label_impersonation")
+    return list(dict.fromkeys(indicators))
 
 
 def parse_launchd_plist(path: Path, *, source_path: str) -> list[dict[str, Any]]:
@@ -100,7 +132,7 @@ def parse_launchd_plist(path: Path, *, source_path: str) -> list[dict[str, Any]]
     owner = str(plist.get("UserName") or "") or (user_from_path(source_path) if scope == "user" else "")
     triggers = _schedule_summary(plist)
     disabled = bool(plist.get("Disabled"))
-    indicators = suspicious_indicators(program, arguments or [program])
+    indicators = suspicious_indicators(program, arguments or [program], label=label)
     what = "LaunchDaemon" if mechanism == "launch_daemon" else "LaunchAgent"
     detail = f" {', '.join(triggers)}" if triggers else ""
     state = " (disabled in its plist)" if disabled else ""

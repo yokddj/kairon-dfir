@@ -77,17 +77,17 @@ _BODYFILE_RE = re.compile(r"(?:^|/)bodyfile/bodyfile\.txt$")
 
 
 def is_uac_bodyfile(path: str | Path) -> bool:
-    """UAC's file system listing: searched on demand (app.services.uac_bodyfile), not indexed."""
+    """UAC's file system listing: searched on demand (app.services.uac_bodyfile), hunted at ingest."""
     return bool(_BODYFILE_RE.search(str(path).replace("\\", "/")))
 
 
 BODYFILE_CLASSIFICATION = {
     "artifact_type": "uac_bodyfile",
     "artifact_family": "uac_bodyfile",
+    "uac_artifact_type": "bodyfile_hunt",
     "profile": "filesystem",
-    "parser": "not_implemented",
-    "status": "detected_not_parsed",
-    "reason": "UAC bodyfile (file listing with MAC times): searched on demand from File Listing, not indexed.",
+    "parser": PARSER,
+    "reason": "UAC bodyfile (file listing with MAC times): hunted at ingest for staged credential stores and hidden programs (app.ingest.uac.bodyfile_hunt); the full listing is searched on demand from File Listing.",
 }
 
 
@@ -583,7 +583,14 @@ def _parse_uac_log(path: Path, source_path: str) -> list[dict[str, Any]]:
     return rows
 
 
+def _parse_bodyfile_hunt(path: Path, source_path: str) -> list[dict[str, Any]]:
+    from app.ingest.uac.bodyfile_hunt import parse_bodyfile_hunt
+
+    return parse_bodyfile_hunt(path, source_path)
+
+
 _PARSERS = {
+    "bodyfile_hunt": _parse_bodyfile_hunt,
     "collection_log": _parse_uac_log,
     "process_list": _parse_process_list,
     "network_connections": _parse_netstat,

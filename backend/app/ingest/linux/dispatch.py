@@ -108,6 +108,9 @@ def _parse_linux_artifact_file(path: Path, *, parser: str | None, artifact_type:
             # unambiguous and correct for every calling convention.
             if Path(str(source_path or path.name)).name.lower() == "localtime":
                 return parse_func(path.read_bytes(), source_path=source_path)
+        if target.parser == "linux_shell_raw" and path.suffix.lower() != ".gz":
+            # Bytes, so zsh's metafied characters can be decoded (see unmetafy_zsh).
+            return parse_func(path.read_bytes(), source_path=source_path)
         if str(artifact_type or "").lower() in target.binary_artifact_types:
             return parse_func(path.read_bytes(), source_path=source_path)
         if target.parser == "linux_auth_raw" and _UTMP_NAME_RE.match(Path(str(source_path or path.name)).name):

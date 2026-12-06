@@ -72,7 +72,7 @@ is counted (`macos_collection_summary.files_not_parsed` in the evidence metadata
 | System version | `/System/Library/CoreServices/SystemVersion.plist` | Product name, version and build, as Host Facts. | `macos_system_info` |
 | install.log | `/private/var/log/install.log` and rotated copies | Every line with its own UTC offset; finished installations (`Installed "Name" (version)`) and package receipts marked. | `macos_logs` |
 | wifi.log | `/private/var/log/wifi.log` and rotated `.bz2` copies | Lines with the year and time zone resolved from the host. Repeats folded (below). | `macos_logs` |
-| launchd.log | `/private/var/log/com.apple.xpc.launchd/launchd.log*` | launchd's own log with its levels. Repeats folded (below). | `macos_logs` |
+| launchd.log | `/private/var/log/com.apple.xpc.launchd/launchd.log*` | launchd's own log with its levels; local times converted to UTC with the host's zone (`/private/etc/localtime`, or the zone UAC recorded). Repeats folded (below). | `macos_logs` |
 
 launchd.log and wifi.log are mostly the same few messages repeated thousands of times. Lines that
 differ only in their numbers (PIDs, counters, addresses) within the same hour are folded into the
@@ -151,6 +151,12 @@ case has macOS or Linux evidence) searches it by path text, newest first by the 
 (0) is left empty. Names containing `|` are read correctly (the last nine fields are fixed).
 API: `GET /api/cases/{case}/evidences/{evidence}/uac/bodyfile?path_contains=...&sort=mtime`.
 
+At ingest the bodyfile is also **hunted** for the few lines that are evidence on their own: browser
+credential stores and extension storage copied into a temporary or hidden folder (infostealer
+staging), dot-named programs in `/tmp` and programs inside hidden folders of
+`~/Library/Application Support`. Each becomes an event (family `uac_bodyfile`) and a detection
+(Browser Credential Store Staged, Hidden Program In Staging Folder).
+
 ### Unix artifacts at their macOS locations
 
 These share their format with Linux and are read by the Linux parsers, so they appear in the same
@@ -218,11 +224,19 @@ Timeline; process start times and logins are real events and appear on it.
 
 ## Review leads
 
-Flags are leads for an analyst, never detections:
+Flags are leads for an analyst; the ones below say when they also become a detection:
 
 - A launchd job whose program is in a temporary or shared location (`/tmp`, `/private/tmp`,
-  `/var/folders`, `/Users/Shared`), in a hidden directory, or that runs a shell or script
-  interpreter with inline code (`bash -c`, `osascript -e`, `python -c`...) is raised to medium.
+  `/var/folders`, `/Users/Shared`), in a hidden directory, that runs a shell or script interpreter
+  with inline code (`bash -c`, `osascript -e`, `python -c`...) or on a script kept in a hidden or
+  temporary folder is raised to medium; a job with an Apple-looking label (`com.apple.*`) running
+  something Apple does not ship, a hidden script or a program in a temporary folder is raised to
+  high. Either becomes a **Suspicious Persistence Entry** detection.
+- Shell history commands are classified like any command line (see
+  [builtin rules](../rules/builtin_rules.md)): a ClickFix lure pasted into Terminal becomes
+  **Encoded Payload Executed** with the decoded command in its reasons. zsh's own character
+  encoding is decoded (accents and emoji read correctly) and commands typed over several lines are
+  one event.
 - A TCC grant of Full Disk Access, Accessibility, Screen Recording, Input Monitoring, synthetic
   input, Endpoint Security or Remote Desktop carries the tag `sensitive_permission`, without a
   higher severity (many legitimate tools need them).

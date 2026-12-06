@@ -129,7 +129,7 @@ Filters (account, source, result, time range, service) apply to every tab; click
 
 Most Linux logs write the host's local time with no zone, and syslog-style lines (`Apr  3 18:15:13`) write no year either. Each parser first marks such lines `assumed_utc` or `assumed_year_utc`; Kairon then corrects them per host, using the rest of the same evidence:
 
-- **Zone.** The host's timezone is read from `/etc/timezone` or the `/etc/localtime` TZif file, and local times are converted to UTC with it, daylight saving included. Such lines are marked `host_timezone`.
+- **Zone.** The host's timezone is read from `/etc/timezone` or `/etc/localtime` (`/private/etc` on macOS): the TZif file, or, when the collection kept only the symbolic link (`localtime -> /usr/share/zoneinfo/Europe/Madrid`, dangling once extracted), the zone its target names. Without either, the zone UAC recorded in `uac.log` is used. Local times are converted to UTC with it, daylight saving included. Such lines are marked `host_timezone`.
 - **Year.** A line was written while the machine was running, and `wtmp` records every boot and shutdown with an exact UTC time. The year chosen is the one in which the line falls inside a boot-to-shutdown interval (the last boot runs until the last login record seen). Without `wtmp`, or when no year fits, the year comes from the file itself as plaso does it: the last line belongs to the year of the file's modification time, and walking back up the file a jump forward in the calendar means the previous year. These lines are marked `inferred_year_host_timezone`, or `inferred_year` when the zone is unknown and the time is read as UTC.
 - Disk images keep each file's modification time on extraction so this works; collections that do not keep it (a ZIP extracted without times) fall back to the extraction date, which assumes the current year as before.
 - `assumed_utc` and `assumed_year_utc` therefore remain only on hosts whose timezone could not be found. Check a line's `timestamp_status` (search `timequality:`) before relying on its exact time.
@@ -218,7 +218,7 @@ Sigma rules with `logsource: product: linux` run against Linux events. What each
 
 | Source | Treated as `process_creation` | Fields Sigma can use |
 | --- | --- | --- |
-| Shell history (`.bash_history`, `.zsh_history`, BSD `bash.log`/`sh.log`) | yes, one command per line | `CommandLine`, `Image` (by name, see below), `User` |
+| Shell history (`.bash_history`, `.zsh_history`, BSD `bash.log`/`sh.log`) | yes, one command per entry (a command typed over several lines with `\` is one entry; zsh's metafied characters are decoded) | `CommandLine`, `Image` (by name, see below), `User` |
 | Sysmon for Linux events | yes: process created (1); network connection (3) and file created/deleted (11, 23) for their categories | `Image`, `CommandLine`, `ParentImage`, `ParentCommandLine`, `User`, `DestinationIp`, `DestinationPort`, `TargetFilename` |
 | auditd `EXECVE` record | yes (the canonical process-creation record) | `CommandLine`, `Image`, `a0`..`a7`, `type`, `User` |
 | auditd `USER_CMD` record (sudo) | yes | `CommandLine`, `exe`, `cwd` |

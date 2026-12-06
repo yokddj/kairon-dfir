@@ -82,10 +82,12 @@ def parse_macos_artifact_file(path: Path, *, parser: str | None, artifact_type: 
 
 
 def parse_uac_artifact_file(path: Path, *, artifact_type: str | None, source_path: str) -> list[dict[str, Any]]:
-    from app.ingest.uac.live_response import looks_like_uac_output, parse_uac_output
+    from app.ingest.uac.live_response import is_uac_bodyfile, looks_like_uac_output, parse_uac_output
 
     detected = looks_like_uac_output(source_path)
     subtype = detected[1] if detected else artifact_type
+    if not detected and is_uac_bodyfile(source_path):
+        subtype = "bodyfile_hunt"
     try:
         return parse_uac_output(path, artifact_type=subtype, source_path=source_path)
     except Exception as exc:  # noqa: BLE001

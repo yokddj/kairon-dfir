@@ -46,6 +46,12 @@ SUSPICIOUS_PATH_PATTERNS = [
     (r"\\programdata\\", "programdata_path"),
     (r"\$recycle\.bin", "recycle_bin_path"),
     (r"^\\\\", "unc_path"),
+    # macOS and Linux (paths are compared with backslashes, see normalize_windows_path_for_classification).
+    (r"^\\(?:private\\)?(?:var\\)?tmp\\", "posix_temp_path"),
+    (r"^\\dev\\shm\\", "posix_temp_path"),
+    (r"^\\(?:private\\)?var\\folders\\", "macos_user_temp_path"),
+    (r"^\\users\\shared\\", "shared_users_path"),
+    (r"\\library\\application support\\\.[^\\]+\\", "hidden_application_support_path"),
 ]
 
 

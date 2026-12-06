@@ -211,7 +211,9 @@ def test_macos_collection_reads_only_the_artifact_list(uac_root: Path) -> None:
     assert parsers["[root]/private/etc/sudoers"] == "linux_sudoers_raw"
     assert parsers["live_response/process/ps_-eo_user_pid_ppid_pcpu_pmem_tty_stat_lstart_args.txt"] == "uac_live_response_raw"
     assert parsers["uac.log"] == "uac_live_response_raw"
-    assert by_path["bodyfile/bodyfile.txt"]["artifact_type"] == "uac_bodyfile" and parsers["bodyfile/bodyfile.txt"] == "not_implemented"
+    # The bodyfile is hunted at ingest for staged credentials and hidden programs (app.ingest.uac.bodyfile_hunt).
+    assert by_path["bodyfile/bodyfile.txt"]["artifact_type"] == "uac_bodyfile" and parsers["bodyfile/bodyfile.txt"] == "uac_live_response_raw"
+    assert by_path["bodyfile/bodyfile.txt"]["uac_artifact_type"] == "bodyfile_hunt"
     # The sealed system volume, other tools' files and UAC outputs that are not parsed stay out.
     for absent in (
         "[root]/System/Library/LaunchDaemons/com.apple.sealed.plist",
@@ -392,8 +394,10 @@ def test_normalized_documents_are_macos(uac_root: Path) -> None:
     assert document["host"]["os"] == "macOS"
     assert document["persistence"]["name"] == "com.example.updater"
     assert document["persistence"]["mechanism"] == "launch_daemon"
-    # A lead from the launchd flags, raised further by the shared suspicious-command heuristics (curl | sh).
-    assert document["event"]["severity"] in {"medium", "high"}
+    # A lead from the launchd flags, raised further by the command classifier: a daemon that runs
+    # "curl | sh" at every boot is persistent download-and-execute.
+    assert document["event"]["severity"] in {"high", "critical"}
+    assert {"suspicious_persistence", "download_cradle"} <= set(document["tags"])
     assert document["macos"]["suspicious_indicators"] == ["inline_interpreter_code"]
 
     shell = by_path["[root]/Users/alice/.zsh_history"]
@@ -435,7 +439,7 @@ def test_linux_uac_outputs_route_through_the_general_classifier(tmp_path: Path) 
     ps = _write(tmp_path / "live_response/process/ps_-eo_pid_ppid_user_lstart_args.txt", "PID PPID USER STARTED ARGS\n")
     assert classify_artifact(ps)["parser"] == "uac_live_response_raw"
     bodyfile = _write(tmp_path / "bodyfile/bodyfile.txt", "0|/|2|d|0|0|0|0|0|0|0\n")
-    assert classify_artifact(bodyfile)["parser"] == "not_implemented"
+    assert classify_artifact(bodyfile)["parser"] == "uac_live_response_raw"
     other = _write(tmp_path / "live_response/system/df.txt", "Filesystem\n")
     assert classify_artifact(other)["parser"] == "not_implemented"
     assert looks_like_uac_output("live_response/process/strings/bin_ls.txt") is None
