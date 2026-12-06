@@ -4648,6 +4648,7 @@ def _create_builtin_detections_for_ids(
     if not settings.auto_create_heuristic_detections:
         return 0
     created_count = 0
+    matched_count = 0
     created_rule_names: set[str] = set()
     seen_targets: set[tuple[str, str, str]] = set()
     for document in documents:
@@ -4697,9 +4698,14 @@ def _create_builtin_detections_for_ids(
             },
             commit=False,
         )
+        matched_count += 1
         if created:
             created_count += 1
             created_rule_names.add(rule_name)
+    if matched_count and not created_count:
+        # Every match already had a detection: a reprocess brings the previous run's (archived as
+        # stale) back to life in place, and that has to be saved too.
+        db.commit()
     if created_count:
         log_activity(
             db,

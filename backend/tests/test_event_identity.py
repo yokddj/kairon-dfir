@@ -196,3 +196,29 @@ def test_reprocess_does_not_revive_builtin_detections_the_new_run_replaced_or_dr
     assert old_kept.status == "stale"
     assert old_dropped.status == "stale"
     assert twin.status == "dismissed"
+
+
+def test_reprocess_revival_of_builtin_detection_is_saved(monkeypatch) -> None:
+    """A rule matching again an event whose detection a reprocess archived brings that detection
+    back in place, and that must be committed even when nothing new was created."""
+    from app.workers import tasks
+
+    monkeypatch.setattr(tasks.settings, "auto_create_heuristic_detections", True)
+    db = _session()
+    db.add(Case(id=CASE_ID, name="Case"))
+    db.add(Evidence(id=EVIDENCE_ID, case_id=CASE_ID, original_filename="s.zip", stored_path="/tmp/s.zip", sha256="00", size_bytes=1, evidence_type=EvidenceType.unknown, metadata_json={}))
+    db.commit()
+    document = {
+        "event_id": "evt-1", "stable_event_id": "stable-1", "@timestamp": "2026-01-01T00:00:00Z",
+        "event": {"type": "shell_history", "severity": "high"}, "tags": ["suspicious_command", "command_tradecraft", "encoded_command", "obfuscation"],
+        "suspicious_reasons": ["An encoded payload is decoded and piped into an interpreter"], "file": {}, "host": {"name": "h"},
+    }
+    assert tasks._create_builtin_detections_for_ids(db, case_id=CASE_ID, evidence_id=EVIDENCE_ID, artifact_id="a", documents=[document]) == 1
+    detection = db.query(DetectionResult).one()
+    detection.status = "stale"
+    db.commit()
+
+    assert tasks._create_builtin_detections_for_ids(db, case_id=CASE_ID, evidence_id=EVIDENCE_ID, artifact_id="a", documents=[document]) == 0
+    db.rollback()
+    db.refresh(detection)
+    assert detection.status == "new"
