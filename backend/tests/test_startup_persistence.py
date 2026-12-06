@@ -264,3 +264,36 @@ def test_schtasks_command_names_the_task() -> None:
     bare = _SCHTASKS_TASK_NAME_RE.search(r"schtasks /delete /F /TN Updater")
     assert quoted and quoted.group(1) == r"Microsoft\Office\Office Feature Updates"
     assert bare and bare.group(2) == "Updater"
+
+
+def test_macos_and_linux_persistence_entries_are_listed_with_their_own_flags(monkeypatch):
+    def fake_search(_case_id, params, **_kwargs):
+        if "macos_launchd" not in (params.get("artifact_type") or []):
+            return 0, [], [], {}
+        return 4, [
+            _event(
+                "macos_launchd", id="ld-1", host="MAC01", risk_score=85,
+                persistence={"mechanism": "launch_daemon", "name": "com.apple.fake.helper", "command": "/bin/bash /Users/u/Library/Application Support/.x/.svc", "location": "/Library/LaunchDaemons/com.apple.fake.helper.plist", "enabled": True, "scope": "system"},
+                suspicious_reasons=["launchd: apple label impersonation"],
+            ),
+            _event(
+                "macos_launchd", id="ld-2", host="MAC01", risk_score=10,
+                persistence={"mechanism": "launch_agent", "name": "com.vendor.updater", "command": "/Applications/Vendor.app/Contents/MacOS/updater", "location": "/Library/LaunchAgents/com.vendor.updater.plist", "enabled": True},
+            ),
+            _event("linux_cron", id="cr-1", host="LNX01", risk_score=0, linux={"artifact_type": "crontab", "command": "/usr/bin/backup.sh", "source_file": "etc/crontab"}),
+            # An ordinary line of a shell init file is not a persistence lead; only flagged ones are listed.
+            _event("linux_persistence", id="sh-1", host="LNX01", linux={"artifact_type": "shell_init", "message": "alias ll='ls -l'", "source_file": "home/u/.bashrc"}),
+        ], [], {}
+
+    monkeypatch.setattr(startup_persistence, "search_events_v2", fake_search)
+    monkeypatch.setattr(startup_persistence, "get_command_history", lambda *_args, **_kwargs: {"items": []})
+
+    result = startup_persistence.list_startup_persistence_items(_Db(), "case-1", {"page_size": 50})
+
+    by_name = {item["name"]: item for item in result["items"]}
+    assert set(by_name) == {"com.apple.fake.helper", "com.vendor.updater", "crontab"}
+    assert by_name["com.apple.fake.helper"]["type"] == "launch_daemon"
+    assert by_name["com.apple.fake.helper"]["risk_score"] >= 70
+    assert by_name["com.apple.fake.helper"]["risk_reasons"] == ["launchd: apple label impersonation"]
+    assert by_name["com.vendor.updater"]["type"] == "launch_agent" and by_name["com.vendor.updater"]["risk_score"] < 40
+    assert by_name["crontab"]["type"] == "cron" and by_name["crontab"]["command_or_target"] == "/usr/bin/backup.sh"

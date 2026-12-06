@@ -122,14 +122,21 @@ decisions). `MACOS_UNIFIED_LOGS_MODE=all` indexes every entry instead, held in m
 parsed -- only on a worker with memory to spare. The tool's own warnings ("Unknown number size
 support", "Failed to read UUIDText") are expected on real data.
 
-### FSEvents (searched on demand)
+### FSEvents (staging hunted at ingest, searched on demand)
 
 Each volume's change journal (`/.fseventsd`, `/System/Volumes/Data/.fseventsd`): files and folders
 created, removed, renamed or modified, including files that no longer exist. A Mac holds millions
 of records (17 million on the test Mac), so they are **not indexed**: **File Changes (FSEvents)**
 in the side menu (shown when the case has macOS evidence) searches them on demand by path text, change kind and item
 type, newest first (about 6-11 seconds over 17 million records). The evidence lists one
-`macos_fsevents` artifact per journal, as detected, not parsed.
+`macos_fsevents` artifact per journal.
+
+At ingest each journal is also **hunted** for an infostealer's staging folder: a temporary or
+hidden folder where credential files (browser stores, keychains, SSH keys, wallets) were created
+in a short burst, usually deleted after the upload. Each becomes one event and an **Infostealer
+Staging Folder** detection that lists what was put there by category and whether the folder was
+removed (see [builtin rules](../rules/builtin_rules.md), 1c). About 40 seconds for 25 million
+records.
 
 - Pages of versions 1, 2 and 3 (`1SLD`, `2SLD`, `3SLD`) are read.
 - Records have no time of their own. They are ordered by event id; the **page written** time is

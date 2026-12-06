@@ -4395,6 +4395,8 @@ MACOS_ROW_FIELDS = (
     "severity", "list_name", "item_name", "item_path", "volume_path", "volume_name", "target_created",
     "list_position", "list_modified", "subsystem", "category", "process_path", "euid", "log_type",
     "unified_event_type", "library", "boot_uuid", "tracev3_file",
+    "staged_file_count", "staged_files", "credential_files", "staged_category_list", "staging_removed",
+    "first_event_id", "last_event_id", "trigger_path",
 )
 UAC_ROW_FIELDS = (
     "artifact_family", "artifact_type", "source_file", "line_number", "message", "event_action", "timestamp_status",
@@ -4489,6 +4491,17 @@ def normalize_macos_row(doc: dict, row: dict, *, source_path: str = "", artifact
             severity = "high" if set(row["suspicious_indicators"]) & LAUNCHD_HIGH_INDICATORS else "medium"
             tags.append("suspicious_persistence")
             doc["suspicious_reasons"] = list(dict.fromkeys([*(doc.get("suspicious_reasons") or []), *(f"launchd: {item.replace('_', ' ')}" for item in row["suspicious_indicators"])]))
+    elif family == "macos_fsevents" and kind == "fsevents_hunt":
+        # An infostealer's staging folder found in the file system journal (app.ingest.macos.fsevents_hunt).
+        doc["file"]["path"] = row.get("file_path")
+        doc["file"]["name"] = str(row.get("file_path") or "").rsplit("/", 1)[-1] or None
+        severity = "high"
+        tags.extend(["credential_staging_folder", "credential_access", "suspicious_path"])
+        reasons = [str(row.get("message") or "")]
+        if row.get("credential_files"):
+            reasons.append("Credential files gathered: " + ", ".join(row["credential_files"][:20]))
+        doc["suspicious_reasons"] = list(dict.fromkeys([*(doc.get("suspicious_reasons") or []), *(item for item in reasons if item)]))
+        doc["timestamp_precision"] = "page" if doc["@timestamp"] else "unknown"
     elif family == "macos_quarantine":
         data_url = row.get("data_url") or ""
         origin_url = row.get("origin_url") or ""

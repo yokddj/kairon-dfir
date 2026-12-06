@@ -215,3 +215,21 @@ def test_new_fields_are_declared_in_the_index_mapping(monkeypatch, exists):
     call = client.indices.put_mapping if exists else client.indices.create
     body = call.call_args.kwargs["body"]
     assert {"library_path", "pam_module", "suspicious_indicators"} <= set(body.get("mappings", body)["properties"]["linux"]["properties"])
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "eval `/usr/libexec/path_helper -s`",
+        'eval "$(/opt/homebrew/bin/brew shellenv)"',
+        'eval "$(ssh-agent -s)"',
+        'eval "$(pyenv init -)"',
+        'eval "$__conda_setup"',
+        'eval "$(direnv hook zsh)"',
+    ],
+)
+def test_shell_hook_evals_are_not_obfuscation(line: str) -> None:
+    # The default macOS /etc/zprofile and every tool's documented shell hook use eval.
+    from app.ingest.linux.persistence import suspicious_indicators
+
+    assert "obfuscation" not in suspicious_indicators(line)

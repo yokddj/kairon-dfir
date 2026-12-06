@@ -45,7 +45,14 @@ _COMMENT_RE = re.compile(r"^\s*#")
 _INDICATORS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("download_and_run", re.compile(r"\b(?:curl|wget|fetch)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\b(?:curl|wget)\b.*\b(?:chmod\s+\+x|-O\s*\S+\s*;|&&\s*(?:sh|bash|\./))", re.I)),
     ("reverse_shell", re.compile(r"/dev/(?:tcp|udp)/|\bnc(?:at)?\b[^|;&]*\s-[a-z]*e\b|\bbash\s+-i\b|\bsocat\b[^|;&]*exec|\bmkfifo\b[^|;&]*\bnc\b|\bpython[0-9.]*\s+-c\b[^|;&]*socket", re.I)),
-    ("obfuscation", re.compile(r"\bbase64\s+(?:-d|--decode)\b|\beval\s*[\"'(`$]|\bxxd\s+-r\b|\bopenssl\s+enc\b.*-d\b|\\x[0-9a-f]{2}\\x[0-9a-f]{2}", re.I)),
+    # eval alone is how every tool hooks into a shell (`eval "$(ssh-agent -s)"`, path_helper,
+    # `brew shellenv`, pyenv, conda, direnv, starship...): obfuscation is eval of something
+    # decoded, decompressed, fetched or spelled out in hex.
+    ("obfuscation", re.compile(
+        r"\bbase64\s+(?:-d|-D|--decode)\b|\bxxd\s+-r\b|\bopenssl\s+enc\b.*-d\b|\\x[0-9a-f]{2}\\x[0-9a-f]{2}"
+        r"|\beval\b[^\n]*(?:\bbase64\b|\bxxd\b|\bopenssl\b|\bgzip\s+-d|\bgunzip\b|\bzcat\b|\brev\b|\bcurl\b|\bwget\b|\bprintf\s+['\"]?\\(?:x|[0-7]{3}))",
+        re.I,
+    )),
     ("inline_interpreter", re.compile(r"\b(?:python[0-9.]*|perl|ruby|php|node)\s+-[a-z]*[ceEr]\s", re.I)),
     ("world_writable_path", re.compile(r"(?:^|[\s=:\"'])(?:/tmp|/var/tmp|/dev/shm|/run/shm)/", re.I)),
     ("hidden_path", re.compile(r"(?:^|[\s=:\"'/])/[^\s\"']*/\.[A-Za-z0-9_][^\s\"']*", re.I)),

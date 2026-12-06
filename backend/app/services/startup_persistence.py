@@ -36,6 +36,11 @@ _SYSTEM_FOLDER_VARIABLES = (
     (re.compile(r"%programfiles%", re.IGNORECASE), r"C:\Program Files"),
 )
 
+UNIX_PERSISTENCE_ARTIFACT_TYPES = ("macos_launchd", "linux_cron", "linux_systemd", "linux_persistence")
+# Shell init files yield one entry per active line (aliases, PATH, prompts): only flagged ones are
+# persistence leads worth listing.
+_UNIX_LISTED_ONLY_WHEN_FLAGGED = frozenset({"shell_init"})
+
 SOURCE_QUERIES: list[dict[str, Any]] = [
     {"source": "scheduled_tasks", "artifact_types": ["scheduled_task", "scheduled_tasks", "windows_event"], "queries": ["schtasks", "scheduled task", "TaskCache"], "limit": 40},
     {"source": "services", "artifact_types": ["service", "services", "windows_event", "process"], "queries": ["PSEXESVC", "service control manager", "sc create", "New-Service"], "limit": 40},
@@ -47,6 +52,10 @@ SOURCE_QUERIES: list[dict[str, Any]] = [
     # PyrsistenceSniper findings (app.ingest.raw_parsers.persistence_sniper): every one of them is a
     # persistence entry, so the source lists them all rather than matching words.
     {"source": "persistence_checks", "artifact_types": ["persistence_sniper"], "queries": [""], "limit": 200},
+    # macOS and Linux keep persistence in files, each parsed into one event per entry: launchd jobs,
+    # cron lines, systemd units, and the boot/login hooks of app.ingest.linux.persistence (shell
+    # init files, ld.so.preload, rc.local, PAM, at jobs). Listed whole, like the checks above.
+    {"source": "unix_persistence", "artifact_types": list(UNIX_PERSISTENCE_ARTIFACT_TYPES), "queries": [""], "limit": 400},
 ]
 PERSISTENCE_CHECK_ARTIFACT_TYPE = "persistence_sniper"
 PERSISTENCE_CHECK_SOURCE = "pyrsistencesniper"
@@ -81,7 +90,7 @@ _CHECK_DETAIL_FIELDS = (
     "collection_root", "tool_version",
 )
 # "memory": scheduled tasks and services MemProcFS's forensic scan inventoried in a memory image.
-DEFAULT_SOURCE_NAMES = {"scheduled_tasks", "services", "registry_autoruns", "startup_folders", "memory", "persistence_checks"}
+DEFAULT_SOURCE_NAMES = {"scheduled_tasks", "services", "registry_autoruns", "startup_folders", "memory", "persistence_checks", "unix_persistence"}
 TYPE_SOURCE_HINTS = {
     "scheduled_task": {"scheduled_tasks", "memory"},
     "service": {"services", "memory"},
@@ -96,6 +105,10 @@ TYPE_SOURCE_HINTS = {
     "task_cache": {"registry_autoruns", "scheduled_tasks"},
     "rdp": {"registry_autoruns"},
     "active_setup": {"registry_autoruns"},
+    **{
+        item_type: {"unix_persistence"}
+        for item_type in ("launch_daemon", "launch_agent", "cron", "systemd_unit", "shell_init", "ld_so_preload", "ld_so_conf", "rc_local", "pam_config", "at_job")
+    },
 }
 
 
@@ -154,7 +167,7 @@ def list_startup_persistence_items(db: Session, case_id: str, params: dict[str, 
                 source_errors.append(f"{source['source']}:{query}: {exc}")
                 rows = []
                 total = 0
-            fetched.extend(_normalize_event_row(case_id, row, str(source["source"])) for row in rows)
+            fetched.extend(item for item in (_normalize_event_row(case_id, row, str(source["source"])) for row in rows) if item is not None)
             if total > len(rows):
                 source_errors.append(f"{source['source']}:{query}: showing first {len(rows)} of {total} source matches")
 
@@ -243,7 +256,7 @@ def render_startup_persistence_markdown(items: list[dict[str, Any]]) -> str:
     return _markdown_table(rows)
 
 
-def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict[str, Any]:
+def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict[str, Any] | None:
     # search_events_v2's row is a display-summary shape (id/title/summary/
     # raw/...) -- the actual normalized document, with task/service/
     # registry/persistence/etc., lives one level down at row["raw"], not at
@@ -307,6 +320,8 @@ def _normalize_event_row(case_id: str, row: dict[str, Any], source: str) -> dict
             row.get("summary"),
         )
     )
+    if artifact_type in UNIX_PERSISTENCE_ARTIFACT_TYPES:
+        return _unix_persistence_item(case_id, row, raw, source_doc, artifact_type, persistence, event, file, process, user)
     is_check = artifact_type == PERSISTENCE_CHECK_ARTIFACT_TYPE
     item_type = _check_item_type(str(persistence.get("check_id") or "")) if is_check else _classify_type(source, artifact_type, row, text)
     name = _first(
@@ -742,3 +757,79 @@ def _markdown_table(rows: list[list[str]]) -> str:
     for row in rows[1:]:
         lines.append("| " + " | ".join(str(cell).replace("|", "\\|").replace("\n", " ") for cell in row) + " |")
     return "\n".join(lines)
+
+
+def _unix_item_type(artifact_type: str, persistence: dict[str, Any], linux: dict[str, Any]) -> str:
+    if artifact_type == "macos_launchd":
+        mechanism = str(persistence.get("mechanism") or "").lower()
+        return mechanism if mechanism in {"launch_daemon", "launch_agent"} else "launchd_job"
+    if artifact_type == "linux_cron":
+        return "cron"
+    if artifact_type == "linux_systemd":
+        return "systemd_unit"
+    return str(linux.get("artifact_type") or "unix_persistence").lower()
+
+
+def _unix_persistence_item(
+    case_id: str,
+    row: dict[str, Any],
+    raw: dict[str, Any],
+    source_doc: dict[str, Any],
+    artifact_type: str,
+    persistence: dict[str, Any],
+    event: dict[str, Any],
+    file: dict[str, Any],
+    process: dict[str, Any],
+    user: dict[str, Any],
+) -> dict[str, Any] | None:
+    """A launchd job, cron line, systemd unit or boot/login hook, scored by its own flags.
+
+    The parsers already judge these entries (app.ingest.macos.launchd, app.ingest.linux.persistence,
+    the command-line classifier): the document's risk score and reasons are the item's, instead of
+    the Windows path heuristics of _score_item.
+    """
+    linux = _obj(raw.get("linux") or row.get("linux") or source_doc.get("linux"))
+    item_type = _unix_item_type(artifact_type, persistence, linux)
+    reasons = [str(item) for item in (raw.get("suspicious_reasons") or row.get("suspicious_reasons") or source_doc.get("suspicious_reasons") or []) if item]
+    try:
+        risk_score = int(raw.get("risk_score") or row.get("risk_score") or source_doc.get("risk_score") or 0)
+    except (TypeError, ValueError):
+        risk_score = 0
+    if item_type in _UNIX_LISTED_ONLY_WHEN_FLAGGED and not reasons:
+        return None
+    if not reasons:
+        risk_score = min(risk_score, 20)
+    source_file = str(linux.get("source_file") or raw.get("source_file") or row.get("source_file") or "")
+    name = _first(persistence.get("name"), source_file.rsplit("/", 1)[-1] if source_file else None, event.get("action"))
+    command = _first(persistence.get("command"), process.get("command_line"), linux.get("command"), linux.get("message"), event.get("message"))
+    path = _first(persistence.get("location"), file.get("path"), source_file)
+    host = normalize_host_alias(str(_obj(row.get("host")).get("name") or row.get("host") or ""))
+    source_event_id = str(row.get("id") or raw.get("stable_event_id") or "")
+    return {
+        "id": _stable_id(case_id, "unix_persistence", source_event_id or f"{path}|{command}"),
+        "case_id": case_id,
+        "evidence_id": raw.get("evidence_id") or row.get("evidence_id") or source_doc.get("evidence_id"),
+        "host": host,
+        "type": item_type,
+        "name": name or "-",
+        "command_or_target": command or "-",
+        "path": path or "",
+        "user": _first(persistence.get("user"), user.get("name"), linux.get("username")) or "",
+        "enabled": _bool_or_none(persistence.get("enabled")),
+        "start_type": _first(persistence.get("scope")) or "",
+        "trigger": _first(linux.get("schedule")) or "",
+        "source_artifact": artifact_type,
+        "source_event_id": source_event_id,
+        "first_seen": _first(file.get("created"), row.get("@timestamp"), row.get("timestamp")),
+        "last_modified": _first(file.get("modified"), row.get("@timestamp")),
+        "risk_score": risk_score,
+        "risk_reasons": reasons,
+        "indicator_resolution": [],
+        "related_events": [source_event_id] if source_event_id else [],
+        "confidence": "high" if source_event_id else "medium",
+        "search_url": _search_url(case_id, host, command or path or name),
+        "timeline_url": _timeline_url(case_id, host, row.get("@timestamp") or row.get("timestamp"), command or path or name),
+        "persistence_check": None,
+        "corroborated_by": [],
+        "raw": row,
+    }

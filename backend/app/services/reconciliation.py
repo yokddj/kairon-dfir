@@ -111,13 +111,40 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
     detections = db.query(DetectionResult).filter(DetectionResult.case_id == evidence.case_id, DetectionResult.evidence_id == evidence.id).all()
     baseline_status = {str(key): value for key, value in dict(baseline.get("detection_status_by_fingerprint") or {}).items()}
     active_fingerprints: Counter[str] = Counter()
+    # The reprocess has just produced its own detections (still "new"); the previous run's are
+    # "stale". Built-in rules run again at every ingest, so one of their old detections is current
+    # only if the new run raised the same rule on the same event: then the new one carries the
+    # analyst's status and note on, and the old one stays archived (no duplicate). An old built-in
+    # detection with no such twin is a rule that no longer fires there, and stays archived too.
+    # Detections of other engines (imported rule runs) are not re-run, so they keep coming back
+    # when their event still exists.
+    fresh_by_key: dict[tuple[str, str], DetectionResult] = {}
+    keep_archived: set[int] = set()
+    for detection in detections:
+        stable_id = str(detection.matched_stable_event_id or "").strip()
+        if detection.status != "stale" and stable_id and detection.deleted_at is None:
+            fresh_by_key.setdefault((_detection_rule_key(detection), stable_id), detection)
+    for detection in detections:
+        stable_id = str(detection.matched_stable_event_id or "").strip()
+        if detection.status != "stale" or not stable_id:
+            continue
+        twin = fresh_by_key.get((_detection_rule_key(detection), stable_id))
+        if twin is not None:
+            if detection.analyst_note and not twin.analyst_note:
+                twin.analyst_note = detection.analyst_note
+            previous = str(((baseline.get("detection_status_by_fingerprint") or {}).get(str(detection.dedup_fingerprint or "")) or {}).get("status") or "")
+            if previous and previous not in {"new", "stale"}:
+                twin.status = previous
+            keep_archived.add(id(detection))
+        elif _is_builtin_detection(detection):
+            keep_archived.add(id(detection))
     for detection in detections:
         if detection.dedup_fingerprint:
             active_fingerprints[str(detection.dedup_fingerprint)] += 1
             if str(detection.dedup_fingerprint) in baseline_status:
                 matched_existing += 1
                 preserved = baseline_status[str(detection.dedup_fingerprint)]
-                if preserved.get("status") not in {None, "", "stale"}:
+                if preserved.get("status") not in {None, "", "stale"} and id(detection) not in keep_archived:
                     detection.status = str(preserved["status"])
                 if preserved.get("analyst_note") and not detection.analyst_note:
                     detection.analyst_note = preserved.get("analyst_note")
@@ -126,7 +153,7 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
             current = stable_to_current[stable_id]
             detection.event_id = current["event_id"] or detection.event_id
             detection.opensearch_id = current["opensearch_id"] or detection.opensearch_id
-            if detection.status == "stale":
+            if detection.status == "stale" and id(detection) not in keep_archived:
                 detection.status = "new"
         elif detection.status == "stale":
             stale_archived += 1
@@ -169,3 +196,11 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
     evidence.metadata_json = metadata
     db.commit()
     return {"reconciliation_report": report, "event_identity_report": identity_report}
+
+
+def _detection_rule_key(detection: DetectionResult) -> str:
+    return str(detection.rule_id or detection.rule_name or "")
+
+
+def _is_builtin_detection(detection: DetectionResult) -> bool:
+    return str(detection.engine or detection.source_engine or "").lower() == "builtin"

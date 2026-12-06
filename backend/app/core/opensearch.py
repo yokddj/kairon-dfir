@@ -59,13 +59,14 @@ MACOS_MAPPING_PROPERTIES = {
         "tcc_service", "tcc_service_label", "tcc_client", "tcc_client_type", "tcc_decision", "tcc_reason", "tcc_target",
         "process", "package", "package_version", "parse_status", "fact_type", "list_name", "item_name", "volume_path", "volume_name",
         "subsystem", "category", "process_path", "log_type", "unified_event_type", "library", "boot_uuid", "tracev3_file",
+        "credential_files", "staged_category_list", "trigger_path",
     )},
-    **{field: _TEXT_KW for field in ("message", "gecos", "command_line", "data_url", "origin_url", "origin_title", "sender_name", "url", "item_path")},
+    **{field: _TEXT_KW for field in ("message", "gecos", "command_line", "data_url", "origin_url", "origin_title", "sender_name", "url", "item_path", "staged_files")},
     **{field: _DATE for field in ("account_created", "password_last_set", "last_failed_login", "end_time", "last_seen", "target_created", "list_modified")},
-    **{field: _LONG for field in ("line_number", "failed_login_count", "pid", "value", "gmt_offset_seconds", "repeat_count", "list_position", "euid")},
+    **{field: _LONG for field in ("line_number", "failed_login_count", "pid", "value", "gmt_offset_seconds", "repeat_count", "list_position", "euid", "staged_file_count", "first_event_id", "last_event_id")},
     "severity": _KW,
     "duration_seconds": {"type": "double", "ignore_malformed": True},
-    **{field: {"type": "boolean"} for field in ("hidden", "service_account", "system_account", "run_at_load", "keep_alive", "disabled", "sensitive_permission")},
+    **{field: {"type": "boolean"} for field in ("hidden", "service_account", "system_account", "run_at_load", "keep_alive", "disabled", "sensitive_permission", "staging_removed")},
 }
 UAC_MAPPING_PROPERTIES = {
     **{field: _KW for field in (
