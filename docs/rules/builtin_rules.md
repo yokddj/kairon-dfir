@@ -63,6 +63,7 @@ Then restart the backend and worker so the change takes effect.
 | Anti-Forensics Command | inherits from event | shell history wiped or disabled, logs cleared | Same | Yes |
 | Suspicious Persistence Entry | inherits from event | launchd job with an Apple-looking label running a non-Apple program, a script in a hidden/temporary folder, inline code; flagged Linux persistence (cron, systemd, ld.so.preload, PAM...) | `macos_launchd`, `linux_persistence` | Yes |
 | Browser Credential Store Staged | high | `Login Data`, `Cookies`, `Web Data`, `Local State`, `key4.db`, `logins.json` or extension storage copied into a temporary or hidden folder (infostealer staging) | UAC bodyfile (hunted at ingest), MFT/USN and any event with `file.path` | Yes |
+| Infostealer Staging Folder | high | a temporary or hidden folder where credential files (browser stores, keychains, SSH keys, wallets) were created within a short burst, found in the file system journal even after it was deleted; lists everything put there | FSEvents (hunted at ingest) | Yes |
 | Hidden Program In Staging Folder | high | dot-named program in `/tmp`, `/var/tmp`, `/dev/shm`, `/Users/Shared`, or a program in a hidden folder of `~/Library/Application Support` | UAC bodyfile (hunted at ingest) | Yes |
 | Service installation | inherits from event | Tags `persistence` + `service_install` | 4697 / 7045 and similar | Yes |
 | Scheduled task persistence | inherits from event | Tags `scheduled_task` + `persistence` | 4698 / 4702 / TaskScheduler | Yes |
@@ -198,6 +199,18 @@ and Linux (another collection extracted on an analysis workstation, `.../[root]/
 folders and the browsers' own code-sign clones are ignored). UAC's bodyfile is hunted at ingest
 (`app.ingest.uac.bodyfile_hunt`, ~18 s for 3 million lines): only the matching lines become
 events, timed by the file's birth time; the whole listing is still searched on demand.
+
+The staging folder itself is usually deleted after the upload, but macOS's file system journal
+(FSEvents) keeps a record of every file created in it and of its removal. At ingest
+(`app.ingest.macos.fsevents_hunt`, ~40 s for 25 million records) the journal is read twice: once
+for credential and secret files created in a temporary or hidden folder, then for everything put
+in each such folder. One **Infostealer Staging Folder** event per folder lists the files by
+category (browser credentials, keychain, SSH keys, wallets, notes, documents...) and says whether
+the folder was removed. It is not raised for folders that are not a theft: throwaway browser
+profiles of automation tools (Playwright, Puppeteer, Selenium), archive tools' extraction folders,
+folders that gathered credential files over more than six hours, or that existed hours before the
+first one arrived (a project, a cache, an analyst's workspace). FSEvents records have no time: the
+event takes the write time of the page holding the folder's first record.
 
 ### 2. Service installation
 

@@ -28,6 +28,18 @@ BUILTIN_DETECTION_CATALOG: dict[str, BuiltinDetectionDefinition] = {
         false_positives="Herramientas de backup o migración de perfiles que copian el perfil a una carpeta temporal.",
         investigation_guidance="Listar todo lo copiado a esa carpeta (qué navegadores, perfiles y extensiones), fijar la hora del robo con las fechas de creación y tratar como robadas las contraseñas, cookies de sesión y datos de las extensiones de esos perfiles.",
     ),
+    "infostealer_staging_folder": BuiltinDetectionDefinition(
+        key="infostealer_staging_folder",
+        name="Infostealer Staging Folder",
+        description="Carpeta temporal u oculta en la que se reunieron almacenes de credenciales del navegador, llaveros, claves SSH, wallets y ficheros personales para enviarlos, encontrada en el diario del sistema de ficheros (FSEvents de macOS) aunque ya se haya borrado. Lista lo que se metió en ella y si se borró después.",
+        severity_source="inherits_event_severity",
+        default_enabled=True,
+        evidence="FSEvents (.fseventsd) de una colección macOS (UAC u otra que conserve el diario), con hunting en la ingesta.",
+        fields_consulted=("file.path", "macos.staged_files", "macos.credential_files", "macos.staged_category_list", "macos.staging_removed", "suspicious_reasons"),
+        example_match="/private/tmp/12345: 107 ficheros (Cookies, Login Data, keychain-2.db, id_ed25519, documentos), borrada después",
+        false_positives="Herramientas de migración o backup de perfiles que copian credenciales a una carpeta temporal recién creada; se excluyen perfiles de automatización de navegador (Playwright, Puppeteer, Selenium), descompresores y carpetas que existían horas antes de recibir la primera credencial.",
+        investigation_guidance="Abrir File Changes (FSEvents) con la ruta de la carpeta para ver el inventario completo y su orden; fechar con el bodyfile (ficheros vecinos en el diario con crtime). Tratar como robado todo lo listado y rotar credenciales, sesiones y claves en consecuencia.",
+    ),
     "hidden_program_in_staging_folder": BuiltinDetectionDefinition(
         key="hidden_program_in_staging_folder",
         name="Hidden Program In Staging Folder",

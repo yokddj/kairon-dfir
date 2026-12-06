@@ -196,10 +196,9 @@ def list_macos_artifacts(root: Path) -> tuple[list[dict[str, Any]], dict[str, in
                 artifacts.append(_artifact_entry(marker, root, {
                     "artifact_type": "macos_fsevents",
                     "artifact_family": "macos_fsevents",
-                    "parser": "not_implemented",
+                    "parser": "macos_fsevents_hunt_raw",
                     "profile": "macos_activity",
-                    "status": "detected_not_parsed",
-                    "reason": "FSEvents journal: searched on demand from the macOS workbench, not indexed.",
+                    "reason": "FSEvents journal: hunted at ingest for infostealer staging folders (app.ingest.macos.fsevents_hunt); every record is searched on demand from File Changes, not indexed.",
                 }))
             continue
         for filename in sorted(filenames):

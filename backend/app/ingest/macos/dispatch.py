@@ -16,6 +16,7 @@ class MacosParserExecutionError(RuntimeError):
 
 def _parsers() -> dict[str, Callable[..., list[dict[str, Any]]]]:
     from app.ingest.macos.accounts import parse_dslocal_group, parse_dslocal_user
+    from app.ingest.macos.fsevents_hunt import parse_fsevents_hunt
     from app.ingest.macos.knowledgec import parse_knowledgec
     from app.ingest.macos.launchd import parse_launchd_plist
     from app.ingest.macos.logs import parse_install_log, parse_launchd_log, parse_wifi_log
@@ -50,12 +51,13 @@ def _parsers() -> dict[str, Callable[..., list[dict[str, Any]]]]:
         "macos_logs_raw": logs,
         "macos_recent_items_raw": simple(parse_shared_file_list),
         "macos_unified_logs_raw": simple(parse_unified_logs),
+        "macos_fsevents_hunt_raw": simple(parse_fsevents_hunt),
     }
 
 
 MACOS_PARSERS = frozenset({
     "macos_launchd_raw", "macos_quarantine_raw", "macos_knowledgec_raw", "macos_tcc_raw",
-    "macos_accounts_raw", "macos_system_info_raw", "macos_logs_raw", "macos_recent_items_raw",
+    "macos_accounts_raw", "macos_system_info_raw", "macos_logs_raw", "macos_recent_items_raw", "macos_fsevents_hunt_raw",
     "macos_unified_logs_raw",
 })
 

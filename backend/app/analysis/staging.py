@@ -22,6 +22,10 @@ CREDENTIAL_STORE_NAMES = frozenset({
     "key4.db", "key3.db", "logins.json", "cookies.sqlite", "formhistory.sqlite", "signons.sqlite",
     "cookies.binarycookies", "login.keychain-db", "login.keychain",
 })
+# Secrets outside the browser that stealers copy next to it: SSH keys, keychains, wallets.
+SECRET_FILE_NAMES = frozenset({
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "keychain-2.db", "wallet.dat", "exodus.wallet",
+})
 _EXTENSION_ID_RE = re.compile(r"/(?:local extension settings|indexeddb|ext|extensions?)/[^/]*?([a-p]{32})(?:[/_]|$)")
 
 # Temporary and shared folders at the root of a Unix file system (a "tmp" folder anywhere else is
@@ -35,11 +39,19 @@ _WINDOWS_STAGING_MARKERS = ("/appdata/local/temp/", "/windows/temp/", "/users/pu
 _ALLOWED_HIDDEN = frozenset({
     ".config", ".mozilla", ".var", ".local", ".cache", ".pki", ".thunderbird", ".waterfox", ".librewolf",
     ".vscode", ".cursor", ".npm", ".nvm", ".git", ".trash", ".docker", ".lima", ".colima", ".snapshots",
+    # Where those secrets normally live: a key in ~/.ssh is the key itself, not a copy of it.
+    ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".password-store", ".electrum", ".bitcoin", ".ethereum",
 })
 # Tooling that copies browser profiles on purpose (test suites, the browser's own updater).
 # A "[root]/" inside the path is another collection extracted on this machine (a forensic
 # workstation holds other people's evidence), not this host's own files.
-_BENIGN_MARKERS = ("/pytest-of-", "/com.google.chrome.code_sign_clone/", "/com.brave.browser.code_sign_clone/", "/.kairon-", "/[root]/")
+# Browser automation keeps whole throwaway profiles in temp (Playwright, Puppeteer, Selenium,
+# chromedriver), and archive tools extract into a temporary folder before moving the files.
+_BENIGN_MARKERS = (
+    "/pytest-of-", "/com.google.chrome.code_sign_clone/", "/com.brave.browser.code_sign_clone/", "/.kairon-", "/[root]/",
+    "/playwright_", "/puppeteer_dev_", "/.org.chromium.chromium.", "/scoped_dir", "/selenium", "/webdriver",
+    "/.theunarchivertemp", "/rar$ex", "/archive utility",
+)
 
 
 def _in_staging_folder(normalized: str) -> bool:
@@ -122,4 +134,35 @@ def executed_from_hidden_location(path: str | None) -> str | None:
         return "Program run from a hidden folder in Application Support"
     if normalized.startswith("/dev/shm/"):
         return "Program run from /dev/shm"
+    return None
+
+
+_VAR_FOLDERS_RE = re.compile(r"^/(?:private/)?var/folders/[^/]+/[^/]+/[^/]+/[^/]+")
+_SIMPLE_TEMP_ROOTS = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/dev/shm/", "/users/shared/")
+
+
+def staging_root(path: str) -> str | None:
+    """The folder a staged copy was gathered in: the first folder below the temporary root
+    (``/private/tmp/<x>``, ``/var/folders/../T/<x>``, ``.../AppData/Local/Temp/<x>``) or the hidden
+    folder holding it. None for a file directly in a temporary root, which has no folder of its own.
+    """
+    text = str(path or "").replace("\\", "/")
+    text = text if re.match(r"^[a-zA-Z]:/", text) else "/" + text.lstrip("/")
+    lowered = text.lower()
+    match = _VAR_FOLDERS_RE.match(lowered)
+    if match and "/" in text[match.end():]:
+        return text[: match.end()]
+    for root in _SIMPLE_TEMP_ROOTS:
+        if lowered.startswith(root):
+            rest = text[len(root):]
+            return text[: len(root)] + rest.split("/", 1)[0] if "/" in rest else None
+    for marker in _WINDOWS_STAGING_MARKERS:
+        index = lowered.find(marker)
+        if index >= 0:
+            rest = text[index + len(marker):]
+            return text[: index + len(marker)] + rest.split("/", 1)[0] if "/" in rest else None
+    parts = text.split("/")
+    for position, part in enumerate(parts[:-1]):
+        if part.startswith(".") and part not in {".", ".."} and part.lower() not in _ALLOWED_HIDDEN:
+            return "/".join(parts[: position + 1])
     return None

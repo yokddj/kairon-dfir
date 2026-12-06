@@ -153,3 +153,46 @@ def test_reconciliation_remaps_bookmark_and_revives_stale_detection() -> None:
     assert detection.event_id == "new-evt"
     assert detection.status == "dismissed"
     assert result["reconciliation_report"]["detections_matched_existing"] >= 1
+
+
+def _builtin(db, *, rule: str, event_id: str, stable_id: str, fingerprint: str, status: str) -> DetectionResult:
+    detection, _created = create_detection_if_missing(
+        db, case_id=CASE_ID, evidence_id=EVIDENCE_ID, artifact_id=None, rule_id=None, rule_set_id=None,
+        engine="builtin", source_engine="builtin", rule_name=rule, severity="info", confidence=0.5,
+        event_id=event_id, event_index="idx", opensearch_id=event_id, target_type="event", target_path=None,
+        message="match", matched_at="2026-05-20T08:00:00Z", matched_stable_event_id=stable_id,
+        dedup_fingerprint=fingerprint, commit=True,
+    )
+    detection.status = status
+    db.commit()
+    return detection
+
+
+def test_reprocess_does_not_revive_builtin_detections_the_new_run_replaced_or_dropped() -> None:
+    """Built-in rules run again at every ingest: an old detection is never brought back next to its
+    new twin (which inherits the analyst's status), nor for a rule that no longer fires."""
+    db = _session()
+    db.add(Case(id=CASE_ID, name="Case"))
+    evidence = Evidence(id=EVIDENCE_ID, case_id=CASE_ID, original_filename="s.zip", stored_path="/tmp/s.zip", sha256="00", size_bytes=1, evidence_type=EvidenceType.unknown, metadata_json={})
+    db.add(evidence)
+    db.commit()
+    kept = apply_event_fingerprint(_evtx_event(event_id="old-1", record_id=1))
+    dropped = apply_event_fingerprint(_evtx_event(event_id="old-2", record_id=2))
+    old_kept = _builtin(db, rule="Built-in: Executable Downloaded", event_id="old-1", stable_id=kept["stable_event_id"], fingerprint="old-fp-1", status="stale")
+    old_dropped = _builtin(db, rule="Built-in: Download To Suspicious Path", event_id="old-2", stable_id=dropped["stable_event_id"], fingerprint="old-fp-2", status="stale")
+    twin = _builtin(db, rule="Built-in: Executable Downloaded", event_id="new-1", stable_id=kept["stable_event_id"], fingerprint="new-fp-1", status="new")
+    evidence.metadata_json = {"reconciliation_baseline": {"detection_status_by_fingerprint": {"old-fp-1": {"status": "dismissed"}, "old-fp-2": {"status": "new"}}}}
+    db.commit()
+
+    original_scope = reconciliation._event_scope
+    reconciliation._event_scope = lambda case_id, evidence_id: [{"id": "new-1", **kept}, {"id": "new-2", **dropped}]  # type: ignore[assignment]
+    try:
+        reconciliation.reconcile_reprocessed_evidence(db, evidence)
+    finally:
+        reconciliation._event_scope = original_scope  # type: ignore[assignment]
+
+    for row in (old_kept, old_dropped, twin):
+        db.refresh(row)
+    assert old_kept.status == "stale"
+    assert old_dropped.status == "stale"
+    assert twin.status == "dismissed"

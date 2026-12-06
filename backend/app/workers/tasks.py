@@ -4566,6 +4566,8 @@ def _builtin_detection_from_document(document: dict) -> tuple[str, str, str, str
     target_path = str((document.get("file", {}) or {}).get("path") or "").lower()
     if {"executable", "script"} & tags and "suspicious_path" in tags and any(token in target_path for token in ["\\downloads\\", "\\appdata\\", "\\temp\\", "\\users\\public\\", "\\programdata\\", "\\desktop\\"]):
         return None if "executable_in_downloads" in disabled_rules else ("executable_in_downloads", "Executable in Downloads", severity, "Executable or script observed in a suspicious user-writable path.")
+    if "credential_staging_folder" in tags:
+        return None if "infostealer_staging_folder" in disabled_rules else ("infostealer_staging_folder", "Infostealer Staging Folder", severity, "A folder where credentials, keys and files were gathered for upload, found in the file system journal; the reasons list what was put there.")
     if "credential_store_staged" in tags:
         return None if "browser_credential_store_staged" in disabled_rules else ("browser_credential_store_staged", "Browser Credential Store Staged", severity, "A browser credential store or extension storage was copied into a temporary or hidden folder (infostealer staging).")
     if "hidden_program" in tags:
@@ -4612,7 +4614,7 @@ _SECURITY_SIGNAL_TAGS = frozenset({
     "suspicious_command", "suspicious_path", "lolbin", "credential_access", "persistence", "lateral_movement_candidate",
     "possible_exfiltration", "defender_tampering", "anti_forensics", "remote_access_tool", "double_extension", "recon",
     "encoded_command", "download_cradle", "detection", "suspicious_persistence", "command_tradecraft", "reverse_shell",
-    "defense_evasion", "credential_store_staged", "hidden_program",
+    "defense_evasion", "credential_store_staged", "hidden_program", "credential_staging_folder",
 })
 
 

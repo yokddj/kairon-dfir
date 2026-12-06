@@ -1291,6 +1291,15 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
                 <option value="rdp">RDP</option>
                 <option value="active_setup">Active Setup</option>
                 <option value="wmi">WMI</option>
+                <option value="launch_daemon">LaunchDaemons (macOS)</option>
+                <option value="launch_agent">LaunchAgents (macOS)</option>
+                <option value="cron">Cron</option>
+                <option value="systemd_unit">systemd units</option>
+                <option value="shell_init">Shell init files</option>
+                <option value="ld_so_preload">ld.so.preload</option>
+                <option value="rc_local">rc.local</option>
+                <option value="pam_config">PAM</option>
+                <option value="at_job">at jobs</option>
               </select>
               <select aria-label="Persistence source" value={persistenceSource} onChange={(event) => setPersistenceSource(event.target.value)} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm">
                 <option value="">All sources</option>
@@ -1303,6 +1312,7 @@ export default function ArtifactExplorer({ embedded }: { embedded?: { artifactTy
                 <option value="command_history">Command evidence</option>
                 <option value="memory">Memory (MemProcFS)</option>
                 <option value="persistence_checks">Persistence checks (PyrsistenceSniper)</option>
+                <option value="unix_persistence">macOS / Linux (launchd, cron, systemd, boot and login hooks)</option>
               </select>
               <select value={persistenceRiskMin} onChange={(event) => setPersistenceRiskMin(event.target.value)} className="rounded-xl border border-line bg-abyss/80 px-3 py-2 text-sm">
                 <option value="">Any risk</option>

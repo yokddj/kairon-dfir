@@ -71,7 +71,8 @@ def test_listing_keeps_one_row_for_the_journal(tmp_path: Path) -> None:
     _journal(root)
     artifacts, stats = list_macos_artifacts(root)
     journal = [item for item in artifacts if item["artifact_type"] == "macos_fsevents"]
-    assert len(journal) == 1 and journal[0]["parser"] == "not_implemented" and journal[0]["status"] == "detected_not_parsed"
+    # Hunted at ingest for staging folders (app.ingest.macos.fsevents_hunt); searched on demand otherwise.
+    assert len(journal) == 1 and journal[0]["parser"] == "macos_fsevents_hunt_raw" and journal[0].get("status") != "detected_not_parsed"
     # Its pages are neither listed nor counted as unparsed files.
     assert stats["files_seen"] == 0
 
@@ -141,3 +142,78 @@ def test_application_recent_documents(tmp_path: Path) -> None:
     assert rows[0]["username"] == "alice" and rows[0]["list_position"] == 1 and rows[0]["timestamp"] is None
     artifacts, _ = list_macos_artifacts(tmp_path)
     assert [item["parser"] for item in artifacts] == ["macos_recent_items_raw"]
+
+
+# -- infostealer staging hunt ---------------------------------------------------------------------
+
+CREATED, REMOVED, FOLDER_CREATED = FILE | 0x1, FILE | 0x2, FOLDER | 0x80
+
+
+def _hunt_journal(root: Path) -> Path:
+    import os
+
+    directory = root / "[root]/System/Volumes/Data/.fseventsd"
+    directory.mkdir(parents=True)
+    pages = {
+        # Months before: a project folder in /tmp, a browser automation profile.
+        "0000000000000100": (1_700_000_000, [
+            ("private/tmp/project", 100, FOLDER_CREATED),
+            ("private/tmp/project/notes.txt", 101, CREATED),
+            ("private/var/folders/ab/cd/T/playwright_chromiumdev_profile-x/Default/Cookies", 102, CREATED),
+        ]),
+        # The theft, within a minute: gathered, then the folder removed.
+        "0000000000000200": (1_710_000_000, [
+            ("private/tmp/4242", 200, FOLDER_CREATED),
+            ("private/tmp/4242/Chromium/Chrome_Default/Cookies", 201, CREATED),
+            ("private/tmp/4242/Chromium/Chrome_Default/Login Data", 202, CREATED),
+            ("private/tmp/4242/FileGrabber/ssh/id_ed25519", 203, CREATED),
+            ("private/tmp/4242/FileGrabber/invoice.pdf", 204, CREATED),
+            ("private/tmp/4242/pwd", 205, CREATED),
+            # The project folder gets a cookie file the same day: it already existed, it is no theft.
+            ("private/tmp/project/Cookies", 206, CREATED),
+            # The browser's own profile is not a copy.
+            ("Users/alice/Library/Application Support/Google/Chrome/Default/Cookies", 207, CREATED),
+        ]),
+        "0000000000000300": (1_710_000_060, [
+            ("private/tmp/4242/Chromium/Chrome_Default/Cookies", 300, REMOVED),
+            ("private/tmp/4242/FileGrabber/invoice.pdf", 301, REMOVED),
+            ("private/tmp/4242", 302, FOLDER | 0x2),
+        ]),
+    }
+    for name, (written, records) in pages.items():
+        page = directory / name
+        page.write_bytes(gzip.compress(_page(3, records)))
+        os.utime(page, (written, written))
+    return directory
+
+
+def test_staging_folder_is_found_with_what_was_put_there(tmp_path: Path) -> None:
+    from app.ingest.macos.fsevents_hunt import parse_fsevents_hunt
+
+    directory = _hunt_journal(tmp_path)
+    rows = parse_fsevents_hunt(directory / "0000000000000100", source_path="[root]/System/Volumes/Data/.fseventsd/0000000000000100")
+
+    assert [row["file_path"] for row in rows] == ["/private/tmp/4242"]
+    row = rows[0]
+    assert row["staged_file_count"] == 5
+    assert row["staging_removed"] is True
+    assert {"Cookies", "Login Data", "id_ed25519"} <= set(row["credential_files"])
+    assert {"browser_credentials", "ssh_keys", "documents", "password_text"} <= set(row["staged_categories"])
+    assert row["timestamp"].startswith("2024-03-09T16:")
+    assert row["first_event_id"] == 200 and row["last_event_id"] == 302
+
+
+def test_staging_folder_becomes_a_named_detection(tmp_path: Path) -> None:
+    from app.ingest.artifact_normalizers import normalize_macos_row
+    from app.ingest.macos.fsevents_hunt import parse_fsevents_hunt
+    from app.ingest.normalizer import _apply_suspicious_tags, base_document
+    from app.workers import tasks
+
+    directory = _hunt_journal(tmp_path)
+    row = parse_fsevents_hunt(directory / "0000000000000100", source_path="[root]/System/Volumes/Data/.fseventsd/x")[0]
+    base = base_document("case-1", "ev-1", "art-1", row, {"artifact_type": "macos_fsevents"})
+    document = _apply_suspicious_tags(normalize_macos_row(base, row, source_path=row["source_file"], artifact_type="macos_fsevents"))
+    assert document["event"]["severity"] in {"high", "critical"}
+    assert document["file"]["path"] == "/private/tmp/4242"
+    detection = tasks._builtin_detection_from_document(document)
+    assert detection is not None and detection[0] == "infostealer_staging_folder"
