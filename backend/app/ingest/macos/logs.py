@@ -50,7 +50,10 @@ def log_kind(original: str) -> str | None:
     return None
 
 
-_NUMBERS_RE = re.compile(r"0x[0-9a-fA-F]+|\d+")
+# What differs between occurrences of the same message: numbers, addresses and per-instance UUIDs
+# (launchd names each on-demand helper "com.apple.X.<UUID>", so 50 spawns of one helper in a
+# second were 50 distinct rows).
+_NUMBERS_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|0x[0-9a-fA-F]+|\d+")
 
 
 def collapse_repeats(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -24,6 +24,7 @@ def test_launchd_state_machine_lines_stay_off_the_timeline() -> None:
         "(pid/812 [Example Helper]) <Notice>: uncorking exec source upfront",
         "(gui/501/com.example.agent [812]) <Notice>: exited due to exit(0), ran for 12ms",
         "(gui/501/com.example.agent) <Notice>: xpcproxy spawned with pid 812",
+        "(pid/812 [Example Helper]) <Notice>: created  [repeated 4 times until 03:04:09 UTC]",
     ]:
         assert _launchd(message)["event"]["timeline_include"] is False, message
 
@@ -99,3 +100,14 @@ def test_lazily_normalized_rows_are_new_documents_at_every_read() -> None:
 
     documents = NormalizedRows([{"m": 1}], lambda row: {"event_id": str(uuid.uuid4()), **row})
     assert documents[0:1][0]["event_id"] != documents[0:1][0]["event_id"]
+
+
+def test_spawns_of_one_helper_fold_whatever_their_instance_uuid() -> None:
+    from app.ingest.macos.logs import collapse_repeats
+
+    rows = [
+        {"timestamp": f"2026-01-02T03:04:{second:02d}Z", "message": f"(system/com.example.Helper.{uuid} [{500 + second}]) <Notice>: Successfully spawned Helper[{500 + second}] because ipc (mach)"}
+        for second, uuid in enumerate(["35BC2E2D-D74D-47C1-B72E-57E5CBDD03E7", "328BC02C-9C6B-42FE-A454-5EF6A209A1B8", "c1cb145f-a4a5-4068-bb08-cf5baa2b7e4f"])
+    ]
+    folded = collapse_repeats(rows)
+    assert len(folded) == 1 and folded[0]["repeat_count"] == 3

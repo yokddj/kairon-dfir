@@ -75,7 +75,7 @@ is counted (`macos_collection_summary.files_not_parsed` in the evidence metadata
 | launchd.log | `/private/var/log/com.apple.xpc.launchd/launchd.log*` | launchd's own log with its levels; local times converted to UTC with the host's zone (`/private/etc/localtime`, or the zone UAC recorded). Repeats folded (below). | `macos_logs` |
 
 launchd.log and wifi.log are mostly the same few messages repeated thousands of times. Lines that
-differ only in their numbers (PIDs, counters, addresses) within the same hour are folded into the
+differ only in their numbers (PIDs, counters, addresses, per-instance UUIDs) within the same hour are folded into the
 first one, which keeps its exact text and time and gains `macos.repeat_count` and
 `macos.last_seen` (and "[repeated N times until HH:MM:SS UTC]" in its message). Every distinct
 message stays; only the repeats' numbers are lost. On a test Mac this took 165,000 launchd lines
