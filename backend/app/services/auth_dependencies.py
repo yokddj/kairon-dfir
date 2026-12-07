@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.user import User
-from app.models.case_access import CaseAccess
 from app.models.service_token import ServiceToken
 from app.models.session import Session as UserSession
 from app.services.auth_utils import hash_token
@@ -67,15 +66,10 @@ def require_admin(user: User = Depends(get_current_user)) -> User:
 
 
 def require_case_access(case_id: str):
+    """Any signed-in user may work on any case; see get_effective_case_role."""
     def _check(request: Request, db: Session = Depends(get_db)) -> User:
         user = get_current_user(request, db)
-        if user.is_admin:
-            return user
-        access = db.query(CaseAccess).filter(
-            CaseAccess.case_id == case_id,
-            CaseAccess.user_id == user.id,
-        ).first()
-        if not access:
+        if get_effective_case_role(user, case_id, db) is None:
             raise HTTPException(status_code=403, detail="Access denied to this case")
         return user
     return _check
@@ -94,10 +88,12 @@ def get_effective_case_role(user: User | ServiceTokenPrincipal, case_id: str, db
         return user.scope
     if user.is_admin:
         return "admin"
-    access = db.query(CaseAccess).filter(
-        CaseAccess.case_id == case_id,
-        CaseAccess.user_id == user.id,
-    ).first()
-    if not access:
+    # Every signed-in user works on every case: Kairon is run by one trusted team per
+    # deployment, and per-case access control is not enabled (docs/roadmap.md). Requiring a
+    # CaseAccess row here locked Standard users out of every case, the ones they created
+    # included, since nothing grants that row outside the setup wizard and there is no UI for
+    # it. The case_access table and the admin grant/revoke API are kept, without effect, as
+    # the base for real per-case access control if a deployment ever needs it.
+    if not getattr(user, "is_active", False):
         return None
-    return access.role
+    return "user"

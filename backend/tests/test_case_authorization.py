@@ -109,34 +109,60 @@ def test_an_admin_reaches_every_case_without_a_lookup(monkeypatch):
     assert db.queried == 0, "an admin must not cost a database round trip"
 
 
-def test_a_user_with_a_grant_gets_their_role(monkeypatch):
-    from app.services.auth_dependencies import get_effective_case_role
+def test_a_standard_user_reaches_every_case_without_a_grant():
+    """Per-case access control is not enabled: every signed-in user works on every case.
 
-    class Access:
-        role = "analyst"
-
-    db = FakeAccessDb(set()).set_answer(Access())
-
-    assert get_effective_case_role(FakeUser("u1", is_admin=False), "case-1", db) == "analyst"
-
-
-def test_a_user_without_a_grant_gets_no_role(monkeypatch):
-    """No role is what the middleware turns into a 403."""
+    Requiring a CaseAccess row locked Standard users out of every case, the ones they had just
+    created included, since nothing in the app grants that row."""
     from app.services.auth_dependencies import get_effective_case_role
 
     db = FakeAccessDb(set()).set_answer(None)
 
-    assert get_effective_case_role(FakeUser("u1", is_admin=False), "case-1", db) is None
+    assert get_effective_case_role(FakeUser("u1", is_admin=False), "case-1", db) == "user"
+    assert db.queried == 0, "no grant is looked up"
 
 
-def test_the_middleware_denies_a_case_the_user_cannot_reach(monkeypatch):
-    """The end of the chain: no role means the request is refused."""
-    import app.services.auth_dependencies as deps
+def test_an_inactive_user_gets_no_role():
+    from app.services.auth_dependencies import get_effective_case_role
 
-    monkeypatch.setattr(deps, "get_effective_case_role", lambda user, case_id, db: None)
-
-    case_id = requested_case_id("/api/cases/other-clients-case/evidences", Params())
     user = FakeUser("u1", is_admin=False)
-    denied = bool(case_id) and not user.is_admin and deps.get_effective_case_role(user, case_id, None) is None
+    user.is_active = False
 
-    assert denied is True
+    assert get_effective_case_role(user, "case-1", FakeAccessDb(set())) is None
+
+
+def test_a_standard_user_opens_a_case_without_a_grant(monkeypatch):
+    """End to end through the real middleware, with authentication on: a Standard user's
+    session reaches a case nobody granted them, where it used to get a 403."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    from app.core import database as database_module
+    from app.core.database import Base
+    from app.main import app, settings
+    from app.models.case import Case
+    from app.models.session import Session as UserSession
+    from app.models.user import User
+    from app.services.auth_utils import hash_token
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False}, poolclass=StaticPool, future=True)
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False, future=True)
+    db = Session()
+    user = User(username="standard", password_hash="x", is_admin=False, is_active=True)
+    db.add(user)
+    db.add(Case(id="5b0f2c1e-7a43-4d8e-9c61-0e2f3a4b5c6d", name="Case"))
+    db.flush()
+    db.add(UserSession(user_id=user.id, token_hash=hash_token("session-cookie"), expires_at="2999-01-01T00:00:00+00:00"))
+    db.commit()
+    monkeypatch.setattr(database_module, "SessionLocal", Session)
+    monkeypatch.setattr(settings, "auth_enabled", True)
+
+    client = TestClient(app)
+    client.cookies.set("kairon_session", "session-cookie")
+
+    response = client.get("/api/cases/5b0f2c1e-7a43-4d8e-9c61-0e2f3a4b5c6d")
+
+    assert response.status_code == 200, response.text

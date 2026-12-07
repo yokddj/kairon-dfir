@@ -143,15 +143,16 @@ def test_service_token_principal_resolves_every_case_role_from_its_scope():
     assert role == service_tokens.READ_ONLY_ALL_CASES
 
 
-def test_a_human_user_without_a_grant_is_unaffected_by_the_service_token_branch():
-    """The isinstance check must not accidentally widen a regular user's access."""
+def test_a_human_user_does_not_get_the_service_token_scope():
+    """The isinstance check must not hand a regular user the token's scope: a user gets "user"."""
     db = _db_session()
 
     class FakeUser:
         is_admin = False
+        is_active = True
         id = "user-1"
 
-    assert get_effective_case_role(FakeUser(), "some-case", db) is None
+    assert get_effective_case_role(FakeUser(), "some-case", db) == "user"
 
 
 # --- end to end through the real middleware ---------------------------------
