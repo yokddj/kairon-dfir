@@ -22,8 +22,12 @@ The current pipeline already has specialized routes for:
 - PowerShell artifacts outside EVTX
 - Recycle Bin
 - Enriched USB
+- Windows Error Reporting, notifications, email
+- Linux logs, journal, audit, web servers, databases, mail, VPN, containers, packages, histories and persistence
+- macOS from UAC collections (launchd, quarantine, KnowledgeC, TCC, accounts, Unified Logs...)
+- Persistence checks (PyrsistenceSniper) for Windows and Linux system folders
 
-All of these converge on `NormalizedEvent`, which then feeds Search, Timeline, detections and the activity pages.
+All of these converge on `NormalizedEvent`, which then feeds Search, Timeline, detections and the activity pages. Memory images take their own path (memory worker, memory tables and index; see [memory_analysis.md](../memory/memory_analysis.md)). For where each part lives in the code see [codebase-map.md](codebase-map.md).
 
 ## Frontend
 
@@ -38,19 +42,19 @@ All of these converge on `NormalizedEvent`, which then feeds Search, Timeline, d
 
 ### Main Pages
 
-- `Dashboard`
-- `Cases`
-- `Search`
-- `Search` (with the artifact type chosen)
-- `Investigation Timeline`
-- `Semi-automatic Analysis`
-- `Activity`
-- `SIEM`
-- `Rules`
-- `Detections`
-- `Findings`
-- `Docs`
-- `System`
+- `Cases` and the case `Overview`
+- `Evidence & Ingest`, `Evidence Detail`, `Files`
+- `Search` (category cards, artifact type list with per-type columns, predefined searches)
+- `Timeline` and `Incident Timeline`
+- `Host Information`, `Lateral Movement`
+- `Command History`, `Execution Story`, `Process Graph`
+- Platform workbenches: Windows (`/w`), Linux (`/l`), macOS (`/mac`, with File Changes (FSEvents) and File Listing (bodyfile)), Memory (`/m`)
+- `Detections`, `Rules`, `Findings`, `Reports`
+- `Source Tables`, `SIEM`, `Semi-automatic Analysis`
+- `Docs` and `Investigation Guide`
+- `System` (updates, instance settings, performance) and the administration pages
+
+The full list of routes is in [routing.md](routing.md); what each section shows is in [app_sections.md](../search-and-investigation/app_sections.md).
 
 ### Routing and Navigation
 
@@ -173,13 +177,13 @@ Collection / evidence
 
 ## Current Key Decisions
 
-### EZ Tools CSV as the Primary Source
+### Raw artifacts first, EZ Tools output also accepted
 
-The current primary source for Windows is **parsed EZ Tools**, not raw EVTX.
+Windows artifacts are read from the raw files in a collection or disk image: native Python parsers for Prefetch, LNK, Jump Lists, Amcache, Shimcache, the registry hives, Recycle Bin `$I`, SRUM (`dissect.esedb`), WER and browsers, and Eric Zimmerman's tools run on the Linux worker where they work there (EvtxECmd, MFTECmd, RECmd, SBECmd; all ship in the worker image). Outputs that EZ Tools or other collectors already produced (`*_Output.csv` and similar) are recognised and parsed too. The sections below describe each family's parsed-output route; the raw route produces the same normalized fields. LECmd, JLECmd, AmcacheParser and AppCompatCacheParser are optional re-parse backends (**Re-parse with EZ tools** on the evidence page), not the default.
 
 ### EVTX via EvtxECmd
 
-`EvtxECmd_Output.csv` is today the main and most robust route for:
+Raw `.evtx` files are parsed with EvtxECmd when it is available (it is in the worker image) and with `python-evtx` otherwise (`EVTX_PARSER_BACKEND`, default `auto`). `EvtxECmd_Output.csv` from a collector is read the same way. It is the main route for:
 
 - logons
 - PowerShell
@@ -328,11 +332,7 @@ The app already has a specific route for Velociraptor collections:
 3. select supported candidates
 4. queue selective parsing
 
-At this stage, the raw parsing implemented directly over Velociraptor is:
-
-- Chromium `History`
-- raw XML from `C:\Windows\System32\Tasks\*`
-- raw Defender artifacts such as `DetectionHistory` and `MPLog*.log`
+The raw files a Velociraptor collection holds go through the same raw parsers as any other collection (EVTX, registry hives, Prefetch, LNK, Jump Lists, browsers, scheduled task XML, Defender `DetectionHistory` and `MPLog*.log`, SRUM, `$MFT`...). A collection that only ran UAC is read as a UAC collection. See [velociraptor_ingest.md](../evidence/velociraptor_ingest.md).
 
 ### Scheduled Tasks
 
@@ -371,4 +371,4 @@ Used to avoid field explosion when indexing EVTX with variable payloads. The mor
 - `cloud_sync` adds a `cloud.*` namespace with explicit `dynamic: false` mapping, detection via path inference, generic CSV/JSON/log parsing, and semi-automatic correlation with Browser, BITS, PowerShell, MFT, Recycle Bin, Defender, Autoruns, WMI, and USB.
 - `network` adds `network.*`, `wlan.*`, and `dns.*` namespaces with explicit `dynamic: false` mapping, parsing of WLAN XML / `hosts` / DNS-network CSV-JSON-TXT, classification of WLAN AutoConfig EVTX and Registry `NetworkList` / `Tcpip`, plus semi-automatic correlation with Browser, BITS, PowerShell, Defender, Cloud Sync, SRUM, and MFT.
 
-In addition to the external pipeline (EvtxECmd/LECmd), there is also a foundation of native raw parsers for direct parsing of EVTX and LNK.
+Native raw parsers live in `backend/app/ingest/raw_parsers/` and the per-family packages of `backend/app/ingest/`; the external tools are wrapped as backends there (`evtxecmd_backend.py`, `mftecmd_backend.py`, `recmd_backend.py`, `sbecmd_backend.py`).

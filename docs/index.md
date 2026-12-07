@@ -195,7 +195,7 @@ Capabilities are labeled `stable`, `partial`, `experimental`, `planned`, `unsupp
 
 ## macOS
 
-- [macOS Support](macos/macos-support.md): UAC collections of a Mac — how they are recognised, the closed list of parsed artifacts (launchd, quarantine, KnowledgeC, TCC, accounts, logs, shell histories, browsers), UAC live response (also for Linux), where results go, and what is not parsed.
+- [macOS Support](macos/macos-support.md): UAC collections of a Mac — how they are recognised, the closed list of parsed artifacts (launchd, quarantine, KnowledgeC, TCC, accounts, recent items, logs, Unified Logs, shell histories, browsers), FSEvents and the UAC bodyfile searched on demand, UAC live response (also for Linux), where results go, and what is not parsed.
 
 ## Memory
 

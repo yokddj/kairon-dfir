@@ -22,19 +22,21 @@ Both layers are idempotent per evidence: reprocessing an evidence item deletes a
 
 ## Host Facts
 
-Host Facts describe the host itself, not its accounts. Today, Host Facts producers are **Linux-only** — there is no Windows or memory-evidence producer yet. A host whose only evidence is Windows currently has no Host Facts observations at all; this is honest absence, not a bug, and is not yet documented anywhere else in this repository.
+Host Facts describe the host itself, not its accounts. Every platform has producers now, but each reads only the values its source states unambiguously, so the facts available differ by platform. A fact no source observed is reported as missing.
 
 ### Supported fact types and platform coverage
 
-| `fact_type` | Linux | Windows | Memory |
-| --- | --- | --- | --- |
-| `host.hostname` | yes (`hostname`, `hostnamectl`) | not yet | not yet |
-| `host.fqdn` | yes (`hostname`, `hostnamectl`) | not yet | not yet |
-| `host.distribution` | yes (`os_release`, `lsb_release`, `hostnamectl`, `debian_version`) | not yet | not yet |
-| `host.distribution_version` | yes (same sources) | not yet | not yet |
-| `host.kernel` | yes (`uname`, `kernel_version`, `hostnamectl`) | not yet | not yet |
-| `host.architecture` | yes (`uname`, `kernel_version`, `hostnamectl`) | not yet | not yet |
-| `host.timezone` | yes (`etc_timezone`, `timedatectl`, `etc_localtime_symlink`, `sysconfig_clock`, `conf_d_clock`, `etc_localtime_tzif`, `hostnamectl`) | not yet | not yet |
+| `fact_type` | Linux | Windows (disk) | Windows (memory) | macOS / UAC |
+| --- | --- | --- | --- | --- |
+| `host.hostname` | yes (`hostname`, `hostnamectl`) | yes (EVTX `Computer` field; SYSTEM hive `ComputerName`) | yes (MemProcFS registry `ComputerName`) | yes (`uac.log`) |
+| `host.fqdn` | yes (`hostname`, `hostnamectl`) | yes (EVTX `Computer` field, when it carries a domain) | no | yes (`uac.log`, when the name has a domain) |
+| `host.distribution` | yes (`os_release`, `lsb_release`, `hostnamectl`, `debian_version`) | `Windows` only (SYSTEM hive build layers), never an edition name | `Windows` (Volatility `windows.info`) | yes (`SystemVersion.plist`, live response) |
+| `host.distribution_version` | yes (same sources) | yes (SYSTEM hive build number) | yes (`windows.info` build) | yes (`SystemVersion.plist` with build, live response) |
+| `host.kernel` | yes (`uname`, `kernel_version`, `hostnamectl`) | no (same number as the OS version) | no | yes (live response) |
+| `host.architecture` | yes (`uname`, `kernel_version`, `hostnamectl`) | yes (SYSTEM hive) | yes (`windows.info`) | yes (live response) |
+| `host.timezone` | yes (`etc_timezone`, `timedatectl`, `etc_localtime_symlink`, `sysconfig_clock`, `conf_d_clock`, `etc_localtime_tzif`, `hostnamectl`) | yes (SYSTEM hive `TimeZoneKeyName`) | yes (MemProcFS registry) | yes (`uac.log`, `/private/etc/localtime`) |
+
+Windows producers live in `ingest/windows/host_facts.py` (EVTX), `ingest/raw_parsers/system_hive_identity_parser.py` (SYSTEM hive), `ingest/windows/memory_host_facts.py` (Volatility `windows.info`) and `services/memory/memprocfs_registry.py` (registry hives loaded in memory); macOS and UAC ones in `ingest/macos/system_info.py` and `ingest/uac/live_response.py`. The EVTX producer emits at most one hostname and one FQDN observation per artifact batch, never one per event.
 
 Each source above is a `source_kind` — one Linux artifact family (`/etc/os-release`, `hostnamectl` output, `/etc/timezone`, ...) that independently asserts a value for that fact type.
 
@@ -161,7 +163,7 @@ The **Lateral Movement** page lists remote authentications between machines: Win
 
 ## Known gaps
 
-- No Windows or memory-evidence Host Facts producer exists yet — hostname, timezone, distribution/OS-version, kernel and architecture are Linux-only today, even though the underlying framework is already platform-agnostic.
+- Windows Host Facts never give an edition name (Pro, Enterprise...): the SYSTEM hive does not hold it, and the SOFTWARE hive's `CurrentVersion` is not read for this. Windows has no `host.kernel` fact.
 - Windows local *group* membership (e.g. local `Administrators`) is not decoded from the SAM hive yet.
 - Local Accounts and Host Facts are both about the **current, static** state an artifact captures. Neither layer tracks login *sessions* or an "observed identity used this session" concept — that is a possible future extension, not present today.
 
