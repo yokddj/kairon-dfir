@@ -11,10 +11,10 @@ ARG VOLATILITY3_VERSION=2.28.0
 # fallback used if the API is unreachable at build time (e.g. offline
 # build); keep them reasonably current but they are not required to be.
 ARG MEMPROCFS_TAG=v5.19
-ARG MEMPROCFS_VERSION=9.9.9
-ARG MEMPROCFS_BUILD=99999999
-ARG MEMPROCFS_SHA256_AMD64=aaaa
-ARG MEMPROCFS_SHA256_ARM64=bbbb
+ARG MEMPROCFS_VERSION=5.19.5
+ARG MEMPROCFS_BUILD=20261123
+ARG MEMPROCFS_SHA256_AMD64=6683b0c0548b8fb8352477da7e03d821f128e45d3f5c6836b605961eca4e07ed
+ARG MEMPROCFS_SHA256_ARM64=109e7cee5846d50c3a79e334486764a75c9419657528e96bc79445fc1b6f85c7
 # Set to "1" to skip the GitHub API lookup and use the fallback pin directly
 # (genuinely offline/air-gapped builds; also used by CI to verify the
 # fallback pin on its own).
