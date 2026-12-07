@@ -59,7 +59,7 @@ The last active administrator cannot be disabled or demoted to a standard user. 
 
 ## What Is Not Active in This Beta
 
-- **Per-case user assignment** is not enabled. All authenticated users can access all cases.
+- **Per-case user assignment** is not enabled. All authenticated users can access all cases. The administration API still has endpoints to grant and revoke access to a case (`/api/admin/cases/{case_id}/access`); they store the grant but it has no effect.
 - There is no read-only or viewer role. Both roles have full investigation capabilities.
 - There is no analyst role. Standard users have the same access as what was previously called "analyst".
 
