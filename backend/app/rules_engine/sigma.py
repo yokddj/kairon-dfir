@@ -4,7 +4,7 @@ import importlib.util
 import re
 from functools import lru_cache
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import yaml
 
@@ -119,6 +119,12 @@ SIGMA_FIELD_MAP = {
 # recovered from memory by MemProcFS. A record from memory carries the same event id, channel and
 # provider as its EVTX copy, so the same rules apply to it.
 WINDOWS_EVENT_LOG_ARTIFACT_TYPES = frozenset({"windows_event", "evtx_raw", "memprocfs_eventlog"})
+# The ingest files some event log records under a more specific family: process creation (4688,
+# Sysmon 1) as "process", script blocks (4104) as "powershell", Sysmon 12/13/14 as
+# "registry_event", Defender detections as "detection". They are still event log records, with
+# their channel, and Windows rules have to read them. Other records of these families (a process
+# from a memory listing, a Defender MPLog line) carry no channel and stay out.
+EVENT_LOG_DERIVED_ARTIFACT_TYPES = frozenset({"process", "powershell", "registry_event", "detection"})
 
 MODIFIER_SUFFIXES = ("|contains", "|endswith", "|startswith", "|re", "|all")
 SEARCH_TEXT_FALLBACK_FIELDS = {"ScriptBlockText", "Details", "CommandLine", "ParentCommandLine"}
@@ -283,13 +289,13 @@ def channel_matches_service(channel: str, service: str) -> bool:
     return any(lowered.startswith(pattern[:-1]) if pattern.endswith("*") else lowered == pattern for pattern in patterns)
 
 
-ENGINE_COMPATIBILITY_VERSION = "rules_v4"
+ENGINE_COMPATIBILITY_VERSION = "rules_v5"
 SUPPORTED_MODIFIERS = {"contains", "endswith", "startswith", "re", "all", "windash"}
 UNSUPPORTED_FEATURE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("unsupported_correlation", re.compile(r"\bnear\b|\bwithin\b|\bby\b", re.IGNORECASE)),
 ]
 SIGMA_EXPANSION_PATTERN = re.compile(
-    r"(?<!\S)(1|all)\s+of\s+(them|[A-Za-z0-9_][A-Za-z0-9_*]*)(?=$|\s|[)])",
+    r"(?<![^\s(])(1|all)\s+of\s+(them|[A-Za-z0-9_][A-Za-z0-9_*]*)(?=$|\s|[)])",
     re.IGNORECASE,
 )
 MAX_EXPANDED_SELECTORS_PER_RULE = 100
@@ -1086,7 +1092,7 @@ def build_sigma_rule_prefilter(rule_data: dict, case_profile: dict) -> dict:
     field_exists: set[str] = set()
 
     if product == "windows":
-        artifact_types.update(WINDOWS_EVENT_LOG_ARTIFACT_TYPES & artifact_types_present or {"windows_event"})
+        artifact_types.update((WINDOWS_EVENT_LOG_ARTIFACT_TYPES | EVENT_LOG_DERIVED_ARTIFACT_TYPES) & artifact_types_present or {"windows_event"})
     if service and service in SIGMA_SERVICE_CHANNEL_HINTS:
         candidate_channels.update(channel for channel in channels_present if channel_matches_service(channel, service))
     if category:
@@ -1102,7 +1108,11 @@ def build_sigma_rule_prefilter(rule_data: dict, case_profile: dict) -> dict:
         for mapped_field in mapped_fields:
             field_exists.add(mapped_field)
             hinted_category = SIGMA_FIELD_CATEGORY_HINTS.get(mapped_field)
-            if hinted_category:
+            # The event ids a field suggests only stand in for a log source the rule does not
+            # name. With a category or service they would narrow it wrongly: a dns_query rule
+            # reading Image would be limited to process creation (1, 4688) and miss every
+            # Sysmon 22 record.
+            if hinted_category and not category and not service:
                 candidate_event_ids.update(SIGMA_EVENT_ID_HINTS.get(hinted_category, []))
     if event_ids_present and candidate_event_ids:
         candidate_event_ids.intersection_update(event_ids_present)
@@ -1338,6 +1348,13 @@ def _document_event_labels(document: dict) -> set[str]:
     return labels
 
 
+def _is_windows_event_log_record(document: dict) -> bool:
+    artifact_type = str(_get_nested_value(document, "artifact.type") or "").strip().lower()
+    if artifact_type in WINDOWS_EVENT_LOG_ARTIFACT_TYPES:
+        return True
+    return artifact_type in EVENT_LOG_DERIVED_ARTIFACT_TYPES and bool(_document_channel(document))
+
+
 def _is_windows_record(document: dict) -> bool:
     artifact_type = str(_get_nested_value(document, "artifact.type") or "").strip().lower()
     os_type = str(_get_nested_value(document, "os.type") or "").strip().lower()
@@ -1354,7 +1371,7 @@ def document_matches_sigma_logsource(logsource: dict, document: dict) -> tuple[b
     category = str(logsource.get("category") or "").strip().lower()
     if product == "windows":
         artifact_type = str(_get_nested_value(document, "artifact.type") or "").strip().lower()
-        if artifact_type and artifact_type not in WINDOWS_EVENT_LOG_ARTIFACT_TYPES:
+        if artifact_type and not _is_windows_event_log_record(document):
             return False, "logsource_mismatch"
     if product == "linux" and _is_windows_record(document):
         # A Linux rule (keyword rules search free text) has nothing to say about a Windows record.
@@ -1817,6 +1834,27 @@ def build_sigma_query(rule_data: dict) -> dict:
 
 
 MAX_LINUX_CANDIDATE_CLAUSES = 400
+MAX_CANDIDATE_CLAUSES = 400
+MAX_TOTAL_CANDIDATE_CLAUSES = 900
+# A wildcard on a "wildcard" field is run as a set of n-gram clauses, about one per character, and
+# they count towards OpenSearch's 1,024-clause limit: SigmaHQ's "Malicious PowerShell Commandlets"
+# (194 values, 3,712 characters) failed outright. Rules past this budget use the log source filters.
+SEARCH_TEXT_PATTERN_CHAR_BUDGET = 800
+# Text fields are split into tokens, so a wildcard on them misses substrings. The ingest copies
+# some of them whole into search_text (app.ingest.normalizer.build_search_text), whose
+# wildcard_lc subfield matches any substring regardless of case: there a clause is a true
+# superset. The ingest collapses whitespace and drops control characters, and cuts search_text at
+# 32 KiB (marking the event "search_text_truncated"), so the value is normalised the same way and
+# cut events are always candidates. Kept in step with app.core.opensearch by a test.
+SEARCH_TEXT_COVERED_TEXT_FIELDS = frozenset({"process.command_line"})
+SEARCH_TEXT_SUBSTRING_FIELD = "search_text.wildcard_lc"
+SEARCH_TEXT_TRUNCATED_FLAG = "search_text_truncated"
+_SEARCH_TEXT_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
+
+
+def _search_text_form(value: str) -> str:
+    """A value as it appears in search_text.wildcard_lc."""
+    return re.sub(r"\s+", " ", _SEARCH_TEXT_CONTROL_CHARS.sub(" ", value.replace("\x00", ""))).strip().lower()
 
 
 def _escape_wildcard_backslash(value: str) -> str:
@@ -1835,11 +1873,24 @@ def _linux_clause(kind: str, field: str, value: object) -> dict:
     return {kind: {field: {"value": value, "case_insensitive": True}}}
 
 
-def build_sigma_query_from_compiled(compiled_rule: dict) -> dict:
+def build_sigma_query_from_compiled(compiled_rule: dict, *, field_exact: Mapping[str, bool] | None = None) -> dict:
+    """The candidate query of a rule: a superset of the events the in-memory test will match.
+
+    It only narrows what is read; the exact test runs on every candidate. So it may return too
+    much, never too little. ``field_exact`` (from the case index mapping) says which fields a
+    clause can be trusted on; when any clause of the rule cannot be expressed exactly (a text
+    field, a regular expression, a value that may be absent, too many values) the rule's clauses
+    are left out altogether and the log source filters alone pick the candidates. A partial OR
+    would silently drop events that only the missing clause brings.
+    """
+    if not field_exact:
+        field_exact = None
     should: list[dict] = []
     keyword_should: list[dict] = []
     linux_should: list[dict] = []
     linux_fields: set[str] = set()
+    content_is_superset = True
+    uses_search_text = False
     for clauses in dict((compiled_rule.get("compiled_query") or {}).get("selections") or {}).values():
         for clause in clauses or []:
             mapped_fields = [str(item) for item in (clause.get("mapped_fields") or [])]
@@ -1847,15 +1898,27 @@ def build_sigma_query_from_compiled(compiled_rule: dict) -> dict:
             if modifier and modifier.endswith("|all"):
                 # The candidate query is a superset: any one of the values; the exact test needs them all.
                 modifier = modifier[: -len("|all")]
-            values = [str(item) for item in _flatten_values(clause.get("expected"))]
+            raw_values = _flatten_values(clause.get("expected"))
+            values = [str(item) for item in raw_values]
             if modifier == "keyword":
                 # One superset clause per keyword, kept out of the 50-clause cap below:
                 # truncating them would silently drop keywords and miss real matches.
                 keyword_should.extend(_keyword_candidate_clause(value) for value in values)
                 continue
+            has_windows_field = any(not field.startswith("linux.") for field in mapped_fields)
+            if (
+                not values
+                # A null or empty value matches an event without the field.
+                or any(item is None or str(item) == "" for item in raw_values)
+                or modifier not in {None, "startswith", "endswith", "contains", "re"}
+                # A Sigma regular expression is not a Lucene one (anchoring, classes, effort limit).
+                or (modifier == "re" and has_windows_field)
+            ):
+                content_is_superset = False
             alt_field, alt_names = basename_alternates(str(clause.get("base_field") or ""), modifier, values)
-            for alt_name in alt_names:
-                should.append({"term": {alt_field: {"value": alt_name, "case_insensitive": True}}})
+            if field_exact is None or field_exact.get(alt_field):
+                for alt_name in alt_names:
+                    should.append({"term": {alt_field: {"value": alt_name, "case_insensitive": True}}})
             for mapped_field in mapped_fields:
                 if mapped_field.startswith("linux."):
                     # Every value of the rule, not just the first: a list is an OR, and dropping
@@ -1873,24 +1936,57 @@ def build_sigma_query_from_compiled(compiled_rule: dict) -> dict:
                         elif modifier == "re":
                             linux_should.append(_linux_clause("regexp", mapped_field, value))
                     continue
-                if modifier is None and len(values) == 1:
-                    should.append({"term": {mapped_field: values[0]}})
-                elif modifier is None and len(values) > 1:
-                    should.append({"terms": {mapped_field: values}})
-                elif modifier == "startswith" and values:
-                    should.append({"prefix": {mapped_field: values[0]}})
-                elif modifier == "endswith" and values:
-                    should.append({"wildcard": {mapped_field: f"*{values[0]}"}})
-                elif modifier == "contains" and values:
-                    should.append({"wildcard": {mapped_field: f"*{values[0]}*"}})
-                elif modifier == "re" and values:
-                    should.append({"regexp": {mapped_field: values[0]}})
+                if field_exact is not None:
+                    if mapped_field not in field_exact:
+                        # Not in the index: no event has it, so a clause on it brings nothing.
+                        continue
+                    if not field_exact[mapped_field]:
+                        if mapped_field in SEARCH_TEXT_COVERED_TEXT_FIELDS:
+                            for value in values:
+                                form = _search_text_form(value)
+                                if not form:
+                                    content_is_superset = False
+                                    break
+                                should.append({"wildcard": {SEARCH_TEXT_SUBSTRING_FIELD: {"value": f"*{_escape_wildcard_backslash(form)}*"}}})
+                            uses_search_text = True
+                        else:
+                            content_is_superset = False
+                        continue
+                # Every value, case-insensitive, as the in-memory test compares them.
+                for value in values:
+                    if modifier is None:
+                        should.append({"term": {mapped_field: {"value": value, "case_insensitive": True}}})
+                    elif modifier == "startswith":
+                        should.append({"prefix": {mapped_field: {"value": value, "case_insensitive": True}}})
+                    elif modifier == "endswith":
+                        should.append({"wildcard": {mapped_field: {"value": f"*{_escape_wildcard_backslash(value)}", "case_insensitive": True}}})
+                    elif modifier == "contains":
+                        should.append({"wildcard": {mapped_field: {"value": f"*{_escape_wildcard_backslash(value)}*", "case_insensitive": True}}})
+    if len(should) > MAX_CANDIDATE_CLAUSES:
+        content_is_superset = False
+    search_text_chars = sum(len(clause["wildcard"][SEARCH_TEXT_SUBSTRING_FIELD]["value"]) for clause in should if SEARCH_TEXT_SUBSTRING_FIELD in clause.get("wildcard", {}))
+    if search_text_chars > SEARCH_TEXT_PATTERN_CHAR_BUDGET:
+        content_is_superset = False
+    if uses_search_text:
+        # Events whose search_text was cut, or that predate the substring subfield, cannot be
+        # judged by it: they stay candidates.
+        should.append({"term": {"data_quality": SEARCH_TEXT_TRUNCATED_FLAG}})
+        should.append({"bool": {"must_not": [{"exists": {"field": SEARCH_TEXT_SUBSTRING_FIELD}}]}})
+    if not content_is_superset:
+        should = []
     bool_query: dict[str, object] = {"must": []}
     if len(linux_should) > MAX_LINUX_CANDIDATE_CLAUSES:
         # Too many values to list. Dropping some would miss events; asking only for the field to be
         # present is a safe, broader superset, and the exact test still runs in memory.
         linux_should = [{"exists": {"field": field}} for field in sorted(linux_fields)]
+    if len(should) + len(keyword_should) + len(linux_should) > MAX_TOTAL_CANDIDATE_CLAUSES:
+        # OpenSearch refuses a query with more than 1024 clauses (the run's own filters count
+        # too); the whole search failed and the rule found nothing.
+        should, content_is_superset = [], False
+    if not content_is_superset:
+        # The Linux and keyword clauses are only part of the OR now; alone they would drop events.
+        linux_should, keyword_should = [], []
     if should or keyword_should or linux_should:
-        bool_query["should"] = should[:50] + keyword_should + linux_should
+        bool_query["should"] = should + keyword_should + linux_should
         bool_query["minimum_should_match"] = 1
     return {"query": {"bool": bool_query}}
