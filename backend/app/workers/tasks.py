@@ -48,7 +48,7 @@ from app.core.performance import build_resource_warnings, describe_ingest_parall
 from app.core.rules import load_builtin_detection_overrides
 from app.core.storage import build_evidence_root, evidence_manifest_path, evidence_staging_dir, reset_extracted_dir, reset_staging_dir, sanitize_relative_path
 from app.analysis.semi_auto import SemiAutoAnalysisCancelled, build_case_semi_auto_analysis
-from app.disk_images.service import disk_image_readiness, materialize_disk_image_sources
+from app.disk_images.service import disk_image_readiness, disk_image_without_os_note, materialize_disk_image_sources
 from app.ingest.evidence_classifier import EvidenceCategory, get_evidence_classifier
 from app.ingest.browser.normalizer import BrowserAudit, normalize_browser_event
 from app.ingest.browser.cache import read_browser_cache
@@ -5898,6 +5898,12 @@ def ingest_evidence(evidence_id: str) -> None:
         # OS installation(s) directly from the filesystem root. Prefer that
         # firsthand signal whenever the path heuristic came back empty-handed.
         installation_platforms = {i.platform for i in (disk_image_materialization.installations if disk_image_materialization else [])}
+        if disk_image_materialization and evidence.evidence_type == EvidenceType.disk_image:
+            disk_note = disk_image_without_os_note(disk_image_materialization.volumes, disk_image_materialization.installations)
+            if disk_note:
+                metadata["disk_image_note"] = disk_note
+            else:
+                metadata.pop("disk_image_note", None)
         if path_detected_platform == EvidencePlatform.unknown.value and installation_platforms:
             path_detected_platform = next(iter(installation_platforms)) if len(installation_platforms) == 1 else EvidencePlatform.mixed.value
         provided, detected, effective = resolve_evidence_platform(

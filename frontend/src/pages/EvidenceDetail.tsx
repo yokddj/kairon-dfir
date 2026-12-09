@@ -207,6 +207,12 @@ export default function EvidenceDetail() {
   const hostLabel = hostAssignment.assignedHost?.display_name || evidence.provided_host || evidence.detected_host || "";
   const candidates = ((metadata.velociraptor_discovery as { candidates?: VelociraptorCandidate[] } | undefined)?.candidates ?? []) as VelociraptorCandidate[];
   const categoryLabels = Object.fromEntries((evidence.platform_profile?.categories ?? []).map((category) => [category.id, category.label]));
+  // Why an evidence holds little or nothing: an image with no operating system, or a collection the
+  // core ingest had nothing to read in (SRUDB.dat alone) whose later steps read it.
+  const evidenceNote =
+    (typeof metadata.disk_image_note === "string" && metadata.disk_image_note) ||
+    (typeof metadata.ingest_note === "string" && metadata.ingest_note) ||
+    null;
   const archiveTruncation = (metadata.extraction_diagnostics as { archive_truncated?: { recovered_files: number; first_missing_path: string | null } } | undefined)?.archive_truncated ?? null;
   const bundledEvidence = (Array.isArray(metadata.bundled_evidence) ? metadata.bundled_evidence : []) as BundledEvidenceItem[];
   const artifactTypeCounts = summary?.artifact_type_counts ?? {};
@@ -312,6 +318,12 @@ export default function EvidenceDetail() {
         </div>
       ) : null}
 
+      {!working && evidenceNote ? (
+        <p className="rounded-2xl border border-line bg-panel/60 p-4 text-sm text-ink" data-testid="evidence-note">
+          {evidenceNote}
+        </p>
+      ) : null}
+
       {working && metadata.register_bundled_memory && !bundledEvidence.length ? (
         <p className="rounded-2xl border border-accent/30 bg-accent/5 p-4 text-sm text-ink" data-testid="compressed-memory-extracting">
           Compressed memory capture: the archive is being extracted (a large capture takes several minutes without visible progress). The memory image is then registered as its own evidence, linked here.
@@ -357,8 +369,9 @@ export default function EvidenceDetail() {
                 <OptionalIndexing caseId={caseId} evidenceId={evidenceId} locked={working} />
                 <EzReparse caseId={caseId} evidenceId={evidenceId} artifactTypeCounts={artifactTypeCounts} locked={working} />
               </>
-            ) : evidence.effective_platform === "linux" ? (
-              // Only the rows whose source the evidence holds render: on Linux, the persistence checks.
+            ) : evidence.effective_platform === "linux" || metadata.disk_image_note ? (
+              // Only the rows whose source the evidence holds render: on Linux, the persistence checks;
+              // on a data disk with no operating system (platform unknown), its MFT.
               <OptionalIndexing caseId={caseId} evidenceId={evidenceId} locked={working} />
             ) : null
           }
