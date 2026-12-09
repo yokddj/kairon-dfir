@@ -166,10 +166,32 @@ def describe_raw_candidate(path: str | Path, artifact_type: str) -> dict | None:
     return descriptor
 
 
+# Hive parsers recognise their hive by its place in a Windows tree (...\System32\config\SYSTEM).
+# A hive exported on its own is accepted when the ingest named the parser and the file is that hive
+# by name and signature (app.ingest.detector._windows_config_registry_hive_kind).
+_LOOSE_HIVE_KIND_BY_PARSER = {
+    "shimcache_raw": "system",
+    "windows_service_registry": "system",
+    "windows_system_hive_facts": "system",
+    "windows_sam_identity": "sam",
+    "windows_profile_list": "software",
+}
+
+
+def _is_loose_hive_for(parser_name: str, candidate_or_path: object) -> bool:
+    kind = _LOOSE_HIVE_KIND_BY_PARSER.get(parser_name)
+    if not kind or not isinstance(candidate_or_path, (str, Path)):
+        return False
+    from app.ingest.detector import _windows_config_registry_hive_kind
+
+    return _windows_config_registry_hive_kind(Path(candidate_or_path)) == kind
+
+
 def route_raw_parser(candidate_or_path: object, parser_name_hint: str | None = None):
     if parser_name_hint:
+        hint = str(parser_name_hint or "").lower()
         for parser in get_raw_parsers():
-            if parser.parser_name == str(parser_name_hint or "").lower() and parser.can_parse(candidate_or_path):
+            if parser.parser_name == hint and (parser.can_parse(candidate_or_path) or _is_loose_hive_for(hint, candidate_or_path)):
                 return parser
     for parser in get_raw_parsers():
         if parser.can_parse(candidate_or_path):

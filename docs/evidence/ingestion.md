@@ -97,6 +97,31 @@ Detection combines:
 - CSV/JSON headers
 - known Velociraptor and KAPE/EZ Tools conventions
 
+### Loose Windows artifacts in a ZIP
+
+A ZIP that is not a collection (no `Windows\`, `Users\` or Velociraptor tree) is read file by file.
+Besides CSV, JSON, EVTX and the other text exports, these binary artifacts are read wherever they
+sit in it, recognised by extension or by name and signature:
+
+- `.pf` Prefetch, `.lnk` shortcuts, `.automaticDestinations-ms` and `.customDestinations-ms` Jump
+  Lists, by extension. They are checked before the name hints, so `POWERSHELL.EXE-CA1AE517.pf` or
+  `Windows PowerShell.lnk` are not taken for PowerShell logs.
+- `Amcache.hve`, and `SYSTEM`, `SAM` and `SOFTWARE` exported on their own, by exact name and the
+  registry signature (`regf`). A `SYSTEM` hive gives the host facts, ShimCache and services, as in a
+  collection; `SAM` gives the local accounts; `SOFTWARE` the user profiles.
+- `NTUSER.DAT` and `UsrClass.dat`, also under a prefixed name such as `Administrator_NTUSER.DAT`
+  when the file has the registry signature. In such a ZIP they are listed as one inventory record;
+  their keys are read only in collections (see below).
+
+Transaction logs (`.LOG1`, `.LOG2`) are not applied: a hive that was not cleanly closed is read as
+written. On the dfir-lab training samples, a ZIP of 197 Prefetch files and their PECmd CSV used to
+index the CSV only; the `.pf` files are now read too (196; the other one is all zeros). A `SYSTEM`
+hive gives 183 ShimCache entries where AppCompatCacheParser lists 266: 83 of the extra rows are
+packaged (UWP) apps, which the native parser leaves out, and one comes from the transaction log.
+
+Not read in such a ZIP: a raw `$J` USN journal (`UsnJrnl_J`), packet captures, and compressed single
+files (`SRUDB.dat.gz`).
+
 ## Parsers That Exist Today
 
 ### Specific Parsers
