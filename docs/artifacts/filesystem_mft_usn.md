@@ -4,7 +4,7 @@
 
 ## Current support
 
-- Raw `$MFT` detection: stable.
+- Raw `$MFT` detection: stable. A copy exported without the `$` (`MFT`, `MFT.bin`, `C_MFT`) is recognised by the signature of its first record (`FILE`).
 - MFTECmd backend: stable.
 - MFT summary indexing: stable, capped/high-value selection.
 - MFT full indexing: stable advanced action.
@@ -21,10 +21,26 @@ Summary mode indexes a high-value subset for fast triage:
 - suspicious extensions
 - user-writable paths
 - deleted/not-in-use entries
+- entries MFTECmd marks `SI<FN` (possible timestomping)
 - incident-window rows where known
 - representative samples
 
 Full mode indexes all MFTECmd rows for the evidence. It is explicit/advanced because it can add hundreds of thousands of filesystem records.
+
+Both modes run the built-in rules on what they index, as the ingest does for every artifact: a
+possible timestomping, a deleted executable or an executable in a user-writable path raises a
+detection.
+
+### Timestomping
+
+A record is marked `filesystem.timestomp_suspected` (tag `timestomp_suspected`, built-in rule
+*Possible Timestomping SI/FN Mismatch*) when MFTECmd's `SI<FN` column is true: the
+`$STANDARD_INFORMATION` creation time is earlier than the `$FILE_NAME` one. Timestomping tools leave
+that behind because only `$STANDARD_INFORMATION` can be set from user mode. When MFTECmd's
+`uSecZeros` is also true (`$SI` times with no sub-second part) the record says so in its reasons.
+On dfir-lab's filesystem sample this flags `Windows\Temp\coreupdater.exe` (`$SI` created
+2019-03-15 12:00:00.0000000, `$FN` 2026-06-15). `uSecZeros` alone is not flagged: 18 of the 36
+records of the same sample have it.
 
 ## Normalized fields
 
@@ -103,7 +119,8 @@ Correlate with:
 ## Limitations
 
 - `InUse=false` is a deleted/not-in-use candidate, not guaranteed recent deletion.
-- `$SI` versus `$FN` timestamp differences require manual interpretation.
+- `$SI` versus `$FN` timestamp differences require manual interpretation; `SI<FN` is a lead, not proof (some installers and archive tools set `$SI` times too).
+- `$LogFile` is read only from LogFileParser's output (`lf_*` columns, `|`-separated): file creation, deletion, rename and alternate data stream creation become file events. Its `$STANDARD_INFORMATION` updates are not judged for timestomping: they usually write only part of the attribute, and LogFileParser shows the times not written as 1601-01-01.
 - Full MFT volume can be large.
 - USN Journal support is not a stable default feature in this deployment.
 

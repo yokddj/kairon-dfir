@@ -805,8 +805,8 @@ def _build_mft_document_fast(case_id: str, evidence_id: str, artifact_id: str, p
     # $STANDARD_INFORMATION is a single small attribute already resident in
     # every row read here, so capturing all four of its MACB timestamps costs
     # a handful of extra string parses per record. $FILE_NAME's copies are
-    # skipped (left None below) along with the SI/FN timestomp comparison --
-    # those are the genuinely heavier parts this fast path exists to avoid.
+    # skipped (left None below), and so is Kairon's own SI/FN comparison; the
+    # timestomp verdict MFTECmd already wrote (SI<FN) is read instead.
     si_created = _parse_timestamp(_get(lowered, "Created0x10", "SiCreated", "SI_Created"))
     si_modified = _parse_timestamp(_get(lowered, "LastModified0x10", "Modified0x10", "SiModified", "SI_Modified"))
     si_accessed = _parse_timestamp(_get(lowered, "LastAccess0x10", "SiAccessed", "SI_Accessed"))
@@ -835,6 +835,17 @@ def _build_mft_document_fast(case_id: str, evidence_id: str, artifact_id: str, p
     )
 
     suspicious_tags, suspicious_reasons = _detect_suspicious_filesystem(file_path, ads_list if has_ads else [])
+    # MFTECmd compares $STANDARD_INFORMATION with $FILE_NAME itself and writes the verdict in its
+    # own columns: SI<FN (the SI creation time is earlier than FN's, which a timestomping tool
+    # leaves behind because only SI is reachable from user mode) and uSecZeros (SI times with no
+    # sub-second part, as set through an API that takes whole seconds). Reading the flag costs
+    # nothing; skipping it, as this path did, hid every timestomped file of a summary index.
+    timestomp = _normalize_bool(_get(lowered, "SI<FN")) is True
+    if timestomp:
+        suspicious_tags.update({"suspicious", "timestomp_suspected"})
+        suspicious_reasons.extend(["MFT timestamp anomaly", "MFT possible timestomping"])
+        if _normalize_bool(_get(lowered, "uSecZeros")) is True:
+            suspicious_reasons.append("MFT $SI timestamps have no sub-second part")
     user_name = extract_user_from_path(file_path) or extract_user_from_path(source_file)
     if user_name and is_valid_username(user_name):
         doc["user"]["name"] = user_name
@@ -873,7 +884,7 @@ def _build_mft_document_fast(case_id: str, evidence_id: str, artifact_id: str, p
             "is_ads": has_ads,
             "path_depth": len([part for part in str(file_path or "").split("\\") if part]),
             "suspicious_path": "suspicious_path" in suspicious_tags,
-            "timestomp_suspected": False,
+            "timestomp_suspected": timestomp,
         }
     )
     doc["mft"].update(
@@ -925,7 +936,7 @@ def _build_mft_document_fast(case_id: str, evidence_id: str, artifact_id: str, p
     if _normalize_value(_get(lowered, "OwnerSid")):
         doc["user"]["sid"] = _normalize_value(_get(lowered, "OwnerSid"))
 
-    score, severity = _severity_score(set(base_tags) | suspicious_tags, suspicious_reasons, deleted_candidate=in_use is False, timestomp=False)
+    score, severity = _severity_score(set(base_tags) | suspicious_tags, suspicious_reasons, deleted_candidate=in_use is False, timestomp=timestomp)
     summary_score = _normalize_value(_get(lowered, "SummaryScore"))
     summary_reasons = [
         item.strip()

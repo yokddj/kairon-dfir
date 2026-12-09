@@ -59,7 +59,7 @@ from app.ingest.uac.collection import collected_by_uac, detect_uac_collection
 from app.ingest.archive import ArchiveExtractionError, archive_truncation, copy_folder, extract_archive, inventory_folder, write_tree_metadata
 from app.ingest.csv_json import list_generic_artifacts
 from app.ingest.bundled_evidence import MAX_DEEP_SCANS_PER_COLLECTION, bundled_evidence, bundled_kind, wants_kernel_scan
-from app.ingest.detector import EVIDENCE_TYPES_WITHOUT_INGEST_SUPPORT, detect_evidence_type
+from app.ingest.detector import EVIDENCE_TYPES_WITHOUT_INGEST_SUPPORT, detect_evidence_type, is_raw_mft_file
 from app.ingest.host_detection import detect_host_from_artifacts, detect_host_from_velociraptor_collection, normalize_hostname
 from app.ingest.host_facts_extraction import extract_host_fact_documents
 from app.ingest.host_user_extraction import extract_host_user_documents
@@ -8267,7 +8267,7 @@ def _mft_source_candidates_from_metadata(evidence: Evidence) -> list[str]:
             if not isinstance(entry, dict):
                 continue
             blob = " ".join(str(entry.get(key) or "").lower() for key in ("name", "source_path", "relative_path", "path", "artifact_type", "parser", "planned_parser"))
-            if "$mft" not in blob and "ntfs_raw" not in blob:
+            if "$mft" not in blob and "ntfs_raw" not in blob and "mft_raw" not in blob:
                 continue
             candidate = str(entry.get("source_path") or entry.get("relative_path") or entry.get("path") or entry.get("name") or "").strip()
             if candidate:
@@ -8286,9 +8286,9 @@ def _resolve_mft_raw_path(evidence: Evidence) -> tuple[Path, str]:
             continue
         for base in search_roots:
             path = base / relative
-            if path.is_file() and path.name.lower() == "$mft":
+            if path.is_file() and is_raw_mft_file(path):
                 return path, source_path
-    matches = sorted(path for path in root.rglob("*") if path.is_file() and path.name.lower() == "$mft")
+    matches = sorted(path for path in root.rglob("*") if path.is_file() and "mft" in path.name.lower() and is_raw_mft_file(path))
     if matches:
         first = matches[0]
         try:
@@ -10184,6 +10184,7 @@ def index_mft_summary_for_evidence(evidence_id: str, max_records: int | None = N
                 apply_fingerprint=False,
             )
             bulk_index_seconds += time.perf_counter() - bulk_started
+            _safe_create_builtin_detections_isolated(case_id=evidence.case_id, evidence_id=evidence.id, artifact_id=artifact.id, artifact_name=artifact.name, documents=batch)
             indexed += len(batch)
             latest = dict(progress)
             latest_timings = dict(latest.get("phase_timings") or {})
@@ -10354,6 +10355,10 @@ def index_mft_full_for_evidence(evidence_id: str, max_records: int | None = None
                 apply_fingerprint=False,
             )
             bulk_index_seconds += time.perf_counter() - bulk_started
+            # The built-in rules (possible timestomping, deleted executable, executable in a
+            # user-writable path...) run on every ingested artifact; an $MFT indexed on demand
+            # skipped them, so its records were flagged in Search but never raised a detection.
+            _safe_create_builtin_detections_isolated(case_id=evidence.case_id, evidence_id=evidence.id, artifact_id=artifact.id, artifact_name=artifact.name, documents=batch)
             indexed += len(batch)
             latest = dict(progress)
             latest_timings = dict(latest.get("phase_timings") or {})

@@ -4,7 +4,7 @@ import csv
 import json
 from pathlib import Path
 
-from app.ingest.eztools.base import ensure_csv_field_limit
+from app.ingest.eztools.base import ensure_csv_field_limit, header_line_delimiter
 from app.ingest.ntfs.helpers import canonicalize_header, clean_value, is_ntfs_raw_candidate
 
 
@@ -13,7 +13,10 @@ def _read_structured_rows(path: Path) -> list[dict]:
     if suffix == ".csv":
         ensure_csv_field_limit()
         with path.open("r", encoding="utf-8-sig", errors="ignore", newline="") as handle:
-            return [dict(row) for row in csv.DictReader(handle)]
+            # LogFileParser writes "|"-separated files under a .csv name.
+            delimiter = header_line_delimiter(handle.readline())
+            handle.seek(0)
+            return [dict(row) for row in csv.DictReader(handle, delimiter=delimiter)]
     if suffix == ".json":
         payload = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
         if isinstance(payload, list):
@@ -44,7 +47,7 @@ def _infer_parser_name(path: Path, headers: set[str], sample_row: dict | None = 
         return "ntfs_shadowcopy"
     if "reason" in headers and ("usn" in headers or "filereference" in headers or "usnjrnl" in lower_name):
         return "ntfs_usnjrnl"
-    if "oldname" in headers or "newname" in headers or "$logfile" in lower_name or "logfileparser" in lower_name:
+    if "oldname" in headers or "newname" in headers or "lfredooperation" in headers or "$logfile" in lower_name or "logfileparser" in lower_name:
         return "ntfs_logfile"
     if ("inuse" in headers or "isdeleted" in headers) and ("entrynumber" in headers or "sequencenumber" in headers):
         return "ntfs_i30"

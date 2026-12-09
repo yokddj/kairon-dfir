@@ -126,6 +126,15 @@ def _extract_runs(lowered: dict[str, object]) -> tuple[str | None, list[str]]:
         parsed = _parse_timestamp(_get(lowered, f"PreviousRun{index}", f"LastRun{index}"))
         if parsed:
             previous_runs.append(parsed)
+    # Some exports (python prefetch tools, dfir-lab's pf.csv) give every run time in one column,
+    # "t1; t2; ...", padded with 1601-01-01 for unused slots.
+    for item in re.split(r"[;|]", str(_get(lowered, "AllRunTimes") or "")):
+        item = item.strip()
+        if not item or item.startswith("1601-01-01"):
+            continue
+        parsed = _parse_timestamp(item)
+        if parsed and parsed != last_run:
+            previous_runs.append(parsed)
     previous_runs = sorted(dict.fromkeys(previous_runs))
     return last_run, previous_runs
 
@@ -148,6 +157,7 @@ def _execution_name(lowered: dict[str, object]) -> str | None:
         _get(
             lowered,
             "ExecutableName",
+            "Executable",
             "ApplicationName",
             "Filename",
             "SourceFilename",
@@ -362,7 +372,8 @@ def parse_pecmd_file(case_id: str, evidence_id: str, artifact_id: str, path: Pat
         last_run, previous_runs = _extract_runs(lowered)
         process_name = _execution_name(lowered)
         pf_path = _prefetch_file_path(lowered)
-        referenced_files = _split_multi_value(_get(lowered, "FilesLoaded", "ReferencedFiles"))
+        # FilesLoaded is PECmd's list of files; other exports put only how many there were.
+        referenced_files = [item for item in _split_multi_value(_get(lowered, "FilesLoaded", "ReferencedFiles")) if not item.isdigit()]
         directories = _split_multi_value(_get(lowered, "Directories"))
         process_path = _infer_process_path(pf_path, referenced_files)
         run_count = _parse_int(_get(lowered, "RunCount"))

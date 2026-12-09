@@ -82,6 +82,10 @@ The platform represents this with:
 - `amcache.install_date`
 - `amcache.compile_time`
 - `amcache.key_path`
+- `file.sha1`: Amcache keeps a file's SHA-1 as its identifier behind four zeros (`FileId` in
+  `InventoryApplicationFile`, `DriverId` in `InventoryDriverBinary`, value `101` in the older
+  `Root\File`); the native parser takes it from there. A driver's path comes from its key name
+  (`c:/windows/system32/drivers/x.sys`), its company from `DriverCompany`.
 
 ### ShimCache / AppCompat
 

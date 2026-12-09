@@ -198,6 +198,10 @@ def score_mft_summary_row(row: dict, lowered: dict[str, object] | None = None, p
     if in_use == "false" or deleted in {"true", "1", "yes"}:
         reasons.append("deleted_entry")
         score = max(score, 80)
+    # MFTECmd's own timestomping verdict: $STANDARD_INFORMATION created before $FILE_NAME.
+    if _get(row, "SI<FN", lowered=lowered).strip().lower() == "true":
+        reasons.append("timestomp_suspected")
+        score = max(score, 85)
     timestamp_blob = " ".join(
         _get(row, field, lowered=lowered)
         for field in (

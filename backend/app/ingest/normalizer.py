@@ -68,7 +68,7 @@ from app.ingest.windows_ui import (
     normalize_windows_ui_row,
     parse_windows_ui_artifact_file,
 )
-from app.ingest.eztools.base import ensure_csv_field_limit
+from app.ingest.eztools.base import ensure_csv_field_limit, header_line_delimiter
 from app.ingest.eztools.amcache import AmcacheParser
 from app.ingest.eztools.evtxecmd import parse_evtxecmd_file
 from app.ingest.normalization.event_data_search import EVENT_DATA_PLACEHOLDERS as _EVENT_DATA_PLACEHOLDERS, windows_event_data_search_values
@@ -2155,7 +2155,9 @@ def read_records(path: Path) -> list[dict]:
     suffix = path.suffix.lower()
     if suffix == ".csv":
         with path.open("r", encoding="utf-8-sig", errors="ignore") as handle:
-            return list(csv.DictReader(handle))
+            delimiter = header_line_delimiter(handle.readline())
+            handle.seek(0)
+            return list(csv.DictReader(handle, delimiter=delimiter))
     if suffix == ".json":
         text = path.read_text(encoding="utf-8", errors="ignore")
         try:

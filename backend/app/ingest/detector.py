@@ -251,6 +251,26 @@ def _windows_config_registry_hive_kind(path: Path) -> str | None:
     return None
 
 
+def _starts_with(path: Path, magic: bytes) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(len(magic)) == magic
+    except OSError:
+        return False
+
+
+def is_raw_mft_file(path: Path) -> bool:
+    """A raw $MFT, under its own name or a copy exported without the "$" (MFT, MFT.bin, C_MFT).
+
+    The copy is recognised by the signature of its first record ("FILE"); before, it was read as
+    a CSV and its records never reached MFTECmd.
+    """
+    lower_name = path.name.lower()
+    if lower_name == "$mft":
+        return True
+    return path.suffix.lower() in {"", ".bin"} and "mft" in lower_name and _starts_with(path, b"FILE")
+
+
 def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
     name = path.name
     lower_name = name.lower()
@@ -284,14 +304,23 @@ def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
             result["platform_hint"] = platform_hint
             result["reason"] = f"Detected raw {platform_hint} memory image file; preserved but not analyzed directly."
         return result
-    if lower_name == "$mft":
+    if is_raw_mft_file(path):
         return {
             "artifact_type": "mft",
             "profile": "filesystem",
             "parser": "mft_raw",
             "reason": "Detected raw $MFT file; inventory preserved even if not parsed directly.",
         }
-    if lower_name in {"$usnjrnl", "$logfile", "$i30"} or lower_name.endswith("zone.identifier"):
+    if headers and sum(1 for header in headers if str(header).lower().startswith("lf_")) >= 3:
+        # LogFileParser's $LogFile transactions. Their column names hold words such as
+        # "Namespace" and "FileName" that the generic header rules below took for WMI.
+        return {
+            "artifact_type": "ntfs",
+            "profile": "filesystem",
+            "parser": "ntfs_logfile",
+            "reason": "LogFileParser output ($LogFile transactions).",
+        }
+    if lower_name in {"$usnjrnl", "$logfile", "$i30"} or lower_name.endswith("zone.identifier") or (suffix in {"", ".bin"} and "logfile" in lower_name and _starts_with(path, b"RSTR")):
         return {
             "artifact_type": "ntfs",
             "profile": "filesystem",

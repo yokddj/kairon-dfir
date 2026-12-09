@@ -4,7 +4,7 @@ from pathlib import Path
 
 from app.ingest.browser.detector import looks_like_browser_artifact
 from app.ingest.detector import classify_artifact
-from app.ingest.eztools.base import ensure_csv_field_limit
+from app.ingest.eztools.base import ensure_csv_field_limit, header_line_delimiter
 from app.ingest.linux.helpers import looks_like_linux_artifact
 from app.ingest.ntfs.helpers import is_ntfs_raw_candidate
 from app.ingest.scheduled_tasks.helpers import looks_like_scheduled_task_xml_path
@@ -17,8 +17,8 @@ def _read_structured_headers(path: Path) -> list[str]:
         try:
             ensure_csv_field_limit()
             with path.open("r", encoding="utf-8-sig", errors="ignore", newline="") as handle:
-                reader = csv.reader(handle)
-                return next(reader, [])
+                first_line = handle.readline()
+                return next(csv.reader([first_line], delimiter=header_line_delimiter(first_line)), [])
         except Exception:  # noqa: BLE001
             return []
     if suffix == ".json":

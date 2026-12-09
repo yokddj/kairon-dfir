@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from urllib.parse import parse_qs, urlparse
 
 from app.ingest.browser.sqlite_common import open_sqlite_readonly, prepare_sqlite_for_reading, table_columns
@@ -22,6 +22,35 @@ def _chromium_ts_to_iso(value: int | None) -> str | None:
         return (datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=int(value))).isoformat()
     except Exception:  # noqa: BLE001
         return None
+
+
+def _chromium_download_ts_to_iso(value: int | None) -> str | None:
+    """A download time: Chrome's own clock, or Unix seconds in old History files.
+
+    Before History schema 24 (Chrome 26, 2013) the downloads table kept start and end times as
+    Unix seconds (1370406510); later ones count microseconds from 1601 like every other table.
+    Read as microseconds from 1601, a Unix time lands in January 1601.
+    """
+    if value in (None, 0):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    if 0 < number < 100_000_000_000:
+        return datetime.fromtimestamp(number, tz=UTC).isoformat()
+    return _chromium_ts_to_iso(number)
+
+
+# Columns read from the downloads table. Old History files lack most of them (schema 16 has id,
+# full_path, url, start_time, received_bytes, total_bytes, state); a missing one reads as NULL
+# instead of failing the whole file, visits included.
+_DOWNLOAD_COLUMNS = (
+    "id", "guid", "current_path", "target_path", "full_path", "url", "start_time", "end_time",
+    "received_bytes", "total_bytes", "state", "danger_type", "interrupt_reason", "mime_type",
+    "tab_url", "tab_referrer_url", "original_mime_type", "opened", "site_url", "referrer",
+    "by_ext_id", "by_ext_name",
+)
 
 
 def _infer_browser_profile(path: Path, source_path: str) -> tuple[str, str | None]:
@@ -136,22 +165,16 @@ def parse_chromium_history_sqlite(path: Path, *, source_path: str) -> tuple[list
                 ).fetchall()
                 for row in chain_rows:
                     chain_map.setdefault(int(row["id"]), []).append(str(row["url"]))
-            rows = connection.execute(
-                """
-                SELECT
-                  id, guid, current_path, target_path, start_time, end_time,
-                  received_bytes, total_bytes, state, danger_type, interrupt_reason,
-                  mime_type, tab_url, tab_referrer_url, original_mime_type, opened,
-                  site_url, referrer, by_ext_id, by_ext_name
-                FROM downloads
-                ORDER BY start_time ASC
-                """
-            ).fetchall()
+            present = {str(column).lower() for column in downloads_columns}
+            select_list = ", ".join(column if column in present else f"NULL AS {column}" for column in _DOWNLOAD_COLUMNS)
+            order = " ORDER BY start_time ASC" if "start_time" in present else ""
+            rows = connection.execute(f"SELECT {select_list} FROM downloads{order}").fetchall()
             for row in rows:
-                chain_urls = chain_map.get(int(row["id"]), [])
-                download_url = chain_urls[0] if chain_urls else None
-                final_url = chain_urls[-1] if chain_urls else row["site_url"]
-                target_path = row["target_path"] or row["current_path"]
+                chain_urls = chain_map.get(int(row["id"]), []) if row["id"] is not None else []
+                # Old files keep the one URL and the saved path in the downloads row itself.
+                download_url = chain_urls[0] if chain_urls else row["url"]
+                final_url = chain_urls[-1] if chain_urls else (row["site_url"] or row["url"])
+                target_path = row["target_path"] or row["current_path"] or row["full_path"]
                 records.append(
                     {
                         "Browser": browser,
@@ -164,9 +187,11 @@ def parse_chromium_history_sqlite(path: Path, *, source_path: str) -> tuple[list
                         "Referrer URL": row["referrer"] or row["tab_referrer_url"],
                         "Tab URL": row["tab_url"],
                         "Target Path": target_path,
-                        "Filename": Path(target_path).name if target_path else None,
-                        "Start Time": _chromium_ts_to_iso(row["start_time"]),
-                        "End Time": _chromium_ts_to_iso(row["end_time"]),
+                        # PureWindowsPath splits on both separators; Path on the worker (Linux) would
+                        # return a whole Windows path as the file name.
+                        "Filename": PureWindowsPath(target_path).name if target_path else None,
+                        "Start Time": _chromium_download_ts_to_iso(row["start_time"]),
+                        "End Time": _chromium_download_ts_to_iso(row["end_time"]),
                         "Received Bytes": row["received_bytes"],
                         "Total Bytes": row["total_bytes"],
                         "MIME Type": row["mime_type"] or row["original_mime_type"],

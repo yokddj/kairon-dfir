@@ -23,6 +23,17 @@ def ensure_csv_field_limit() -> int:
             limit //= 10
 
 
+def header_line_delimiter(header_line: str) -> str:
+    """The delimiter of a delimited file, from its header line: the one it uses most.
+
+    LogFileParser and other tools write "|"-separated files under a .csv name; read with a comma
+    the whole header became one column, and the file was classified on substrings of it.
+    """
+    counts = {delimiter: header_line.count(delimiter) for delimiter in (",", ";", "\t", "|")}
+    best = max(counts, key=lambda delimiter: counts[delimiter])
+    return best if counts[best] > counts[","] else ","
+
+
 def iter_delimited_rows(path: Path):
     ensure_csv_field_limit()
     encodings = ("utf-8-sig", "utf-8", "latin-1")
