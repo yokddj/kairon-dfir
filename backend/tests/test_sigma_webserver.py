@@ -260,8 +260,9 @@ def test_a_backslash_in_a_value_is_escaped_for_the_wildcard():
     assert _clauses(rule)[0]["wildcard"]["linux.url_query"]["value"] == "*a\\\\b*"
 
 
-def test_queries_on_non_linux_fields_are_unchanged():
-    """Only linux.* keyword fields get case-insensitive clauses; a Windows field keeps its shape."""
+def test_queries_on_windows_fields_are_case_insensitive_too():
+    """Windows keyword fields get case-insensitive clauses as well: the in-memory test compares
+    without case, so a case-sensitive candidate clause would drop `C:\\Windows\\System32\\CMD.EXE`."""
     rule = """
 title: windows style
 logsource: {category: process_creation, product: windows}
@@ -276,7 +277,7 @@ detection:
         for field, value in body.items():
             if field.startswith("process."):
                 seen += 1
-                assert not (isinstance(value, dict) and "case_insensitive" in value)
+                assert isinstance(value, dict) and value.get("case_insensitive") is True
     assert seen >= 2
 
 

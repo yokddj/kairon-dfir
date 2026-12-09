@@ -2228,6 +2228,7 @@ def _sigma_smoke_preflight_results(db: Session, payload: SigmaSmokeRequest, rule
                 **_sigma_smoke_scope(payload),
                 "_sigma_compiled": compiled,
                 "_sigma_prefilter": preflight.get("prefilter") or {},
+                "_sigma_case_profile": profile,
                 "sigma_run_mode": "fast_triage",
                 "sigma_max_matches_per_rule": payload.max_detections_per_rule,
                 "sigma_max_detections_per_rule": payload.max_detections_per_rule,

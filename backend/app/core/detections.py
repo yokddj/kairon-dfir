@@ -9,6 +9,19 @@ from app.models.evidence import Evidence
 from app.models.detection_result import DetectionResult
 
 
+# detection_results.target_path is a varchar(2048). A longer value (a service ImagePath holding an
+# encoded PowerShell payload, say) made the INSERT fail, and with it the whole batch of detections
+# being written for that artifact or rule. The column keeps the first characters, which is what the
+# tables show and what duplicates are matched on; the whole value stays in raw.target_path_full.
+TARGET_PATH_MAX_LENGTH = 2048
+
+
+def bounded_target_path(target_path: str | None, raw: dict | None) -> tuple[str | None, dict | None]:
+    if target_path is None or len(target_path) <= TARGET_PATH_MAX_LENGTH:
+        return target_path, raw
+    return target_path[:TARGET_PATH_MAX_LENGTH], {**(raw or {}), "target_path_full": target_path, "target_path_truncated": True}
+
+
 def _normalize_detection_foreign_keys(
     db: Session,
     *,
@@ -178,6 +191,7 @@ def _build_detection_payload(
     normalized["related_iocs"] = normalized.get("related_iocs") or {}
     normalized["data_quality"] = normalized.get("data_quality") or []
     normalized["raw"] = normalized.get("raw") or {}
+    normalized["target_path"], normalized["raw"] = bounded_target_path(normalized.get("target_path"), normalized["raw"])
     normalized["status"] = normalized.get("status") or "new"
     return normalized
 
@@ -334,6 +348,7 @@ def create_detection_if_missing(
     commit: bool = True,
 ) -> tuple[DetectionResult, bool]:
     evidence_id, artifact_id = _normalize_detection_foreign_keys(db, evidence_id=evidence_id, artifact_id=artifact_id)
+    target_path, raw = bounded_target_path(target_path, raw)
     existing = get_detection_unique(
         db,
         case_id=case_id,

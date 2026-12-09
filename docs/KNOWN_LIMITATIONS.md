@@ -46,6 +46,7 @@ This document describes current known limitations. It is intentionally explicit 
 ## Detections
 
 - Detections are analyst-triggered, not a background scan. Sigma smoke tests are intentionally scoped; full rule-pack execution is manual.
+- Sigma: a rule that uses a field Kairon does not map is marked unsupported and does not run. On the SigmaHQ release r2026-07-01 that is about 400 of the Windows rules, mostly process access (`SourceImage`, `TargetImage`, `CallTrace`), named pipes (`PipeName`), share access (`ShareName`, `RelativeTargetName`) and some Security log fields (`LogonType`, `IpAddress`). Correlation rules are not supported. A rule on script blocks, registry values or other free text reads every record of its log source; when there are more than 10,000 of them it tests the first 10,000 and the run's warnings say so.
 - Detections and risk scores assist triage; they do not replace analyst validation.
 
 ## Deployment

@@ -10597,6 +10597,11 @@ def _build_sigma_search_body(case_id: str, evidence_id: str | None, rule: Rule, 
     bool_query = body.setdefault("query", {}).setdefault("bool", {})
     filters = bool_query.setdefault("filter", [])
     filters[:] = _sigma_scope_filter_clauses(case_id, evidence_id, metadata_json)
+    # The content clauses come from the compiled rule (build_sigma_query_from_compiled, added by
+    # the caller), which keeps every value of a list. The ones _event_search_body builds keep only
+    # the first value of each field, so here they would drop events the rule matches.
+    bool_query.pop("should", None)
+    bool_query.pop("minimum_should_match", None)
     prefilter = dict(metadata_json.get("_sigma_prefilter") or {})
     artifact_types = [str(item) for item in (prefilter.get("artifact_types") or []) if str(item).strip()]
     event_ids = [int(item) for item in (prefilter.get("event_ids") or []) if str(item).strip().isdigit()]
@@ -10608,11 +10613,24 @@ def _build_sigma_search_body(case_id: str, evidence_id: str | None, rule: Rule, 
         filters.append({"terms": {"windows.event_id": event_ids}})
     if channels:
         filters.append({"terms": {"windows.channel": channels}})
-    for field_name in field_exists[:8]:
+    # Every field, not the first few: an event carrying only a later one is still a candidate.
+    for field_name in field_exists:
         bool_query.setdefault("should", []).append({"exists": {"field": field_name}})
     if bool_query.get("should"):
         bool_query["minimum_should_match"] = max(int(bool_query.get("minimum_should_match") or 0), 1)
     compiled_rule = dict(metadata_json.get("_sigma_compiled") or {})
+    if compiled_rule:
+        # The rule's own clauses narrow the candidates further. They sit next to the scope and log
+        # source filters, never in their place: the run used to replace the whole query with
+        # them, which dropped the evidence, host and time window of the run, so a run scoped to
+        # one evidence judged (and raised detections on) every event of the case.
+        case_profile = metadata_json.get("_sigma_case_profile") if isinstance(metadata_json.get("_sigma_case_profile"), dict) else {}
+        # No mapping (the index could not be read) means no knowledge, not "no field exists":
+        # with an empty map every Windows clause would be dropped as absent.
+        content = build_sigma_query_from_compiled(compiled_rule, field_exact=case_profile.get("exact_match_fields") or None)
+        content_should = (((content or {}).get("query") or {}).get("bool") or {}).get("should") or []
+        if content_should:
+            filters.append({"bool": {"should": content_should, "minimum_should_match": 1}})
     runtime_settings = runtime_settings or {}
     runtime_sigma_cap = int(runtime_settings.get("SIGMA_MAX_MATCHES_PER_RULE") or settings.sigma_max_matches_per_rule or 5000)
     max_events = min(
@@ -10752,19 +10770,14 @@ def _index_result_window(case_id: str) -> int:
     return window
 
 
-def _indexed_field_names(case_id: str) -> set[str]:
-    """Every field the case index can actually be queried on.
-
-    Authoritative where a document sample is only suggestive: a field is
-    queryable because the mapping declares it, whether or not it appears in the
-    handful of documents that were sampled.
-    """
+def _indexed_field_definitions(case_id: str) -> dict[str, dict]:
+    """Every field the case index declares, with its mapping definition."""
     try:
         client = get_opensearch_client()
         response = client.indices.get_mapping(index=get_events_index(case_id), params={"ignore_unavailable": "true"})
     except Exception:  # noqa: BLE001
-        return set()
-    names: set[str] = set()
+        return {}
+    definitions: dict[str, dict] = {}
 
     def walk(properties: dict, prefix: str) -> None:
         for name, definition in (properties or {}).items():
@@ -10775,12 +10788,36 @@ def _indexed_field_names(case_id: str) -> set[str]:
             if isinstance(nested, dict):
                 walk(nested, f"{path}.")
                 continue
-            names.add(path)
+            definitions[path] = definition
 
     for index_mapping in (response or {}).values():
         mappings = (index_mapping or {}).get("mappings") or {}
         walk(mappings.get("properties") or {}, "")
-    return names
+    return definitions
+
+
+def _indexed_field_names(case_id: str) -> set[str]:
+    """Every field the case index can actually be queried on.
+
+    Authoritative where a document sample is only suggestive: a field is
+    queryable because the mapping declares it, whether or not it appears in the
+    handful of documents that were sampled.
+    """
+    return set(_indexed_field_definitions(case_id))
+
+
+def _sigma_exact_match_fields(definitions: dict[str, dict]) -> dict[str, bool]:
+    """For each indexed field, whether a candidate clause on it finds every value the rule test would.
+
+    Only whole-value string fields qualify: keyword (without ignore_above, which leaves long
+    values out of the index), constant_keyword and wildcard. A text field is split into tokens, so
+    a wildcard such as *sekurlsa::* never matches it; a number refuses case-insensitive queries.
+    """
+    exact_types = {"keyword", "constant_keyword", "wildcard"}
+    return {
+        path: str(definition.get("type") or "") in exact_types and "ignore_above" not in definition
+        for path, definition in definitions.items()
+    }
 
 
 def _build_sigma_case_profile_for_scope(case_id: str, evidence_id: str | None, metadata_json: dict | None = None) -> dict:
@@ -10831,9 +10868,11 @@ def _build_sigma_case_profile_for_scope(case_id: str, evidence_id: str | None, m
     # enough to change which documents the unsorted sample returned and take a
     # run from 271 detections to zero. Ask the mapping instead; the sample still
     # supplies what it is genuinely good for, like which channels are present.
+    field_definitions = _indexed_field_definitions(case_id)
     profile["available_fields"] = sorted(
-        set(profile.get("available_fields") or []) | _indexed_field_names(case_id)
+        set(profile.get("available_fields") or []) | set(field_definitions)
     )
+    profile["exact_match_fields"] = _sigma_exact_match_fields(field_definitions)
     profile["source_products"] = sorted(
         set(profile.get("source_products") or []) | _case_source_products(case_id, query)
     )
@@ -10989,6 +11028,10 @@ def run_rule_on_case(rule_id: str | None, case_id: str, evidence_id: str | None 
         sigma_runtime_options = dict(scan_options or {})
         if sigma_preflight:
             sigma_runtime_options["_sigma_preflight"] = sigma_preflight
+            # The log source filters (record types, event ids, channels) of the rule. Built by the
+            # preflight but only ever passed to the smoke estimate, so real runs searched the
+            # whole case for every rule.
+            sigma_runtime_options["_sigma_prefilter"] = dict(sigma_preflight.get("prefilter") or {})
         if sigma_case_profile:
             sigma_runtime_options["_sigma_case_profile"] = sigma_case_profile
         if sigma_compiled:
@@ -10996,10 +11039,6 @@ def run_rule_on_case(rule_id: str | None, case_id: str, evidence_id: str | None 
         sigma_run_mode = _resolve_sigma_run_mode(sigma_runtime_options)
         sigma_mode_config = _resolve_sigma_mode_config(sigma_runtime_options, runtime_settings)
         body = _build_sigma_search_body(case_id, evidence_id, rule, sigma_runtime_options, runtime_settings) if rule.engine.value == "sigma" else _event_search_body(case_id, evidence_id, rule)
-        if rule.engine.value == "sigma" and sigma_compiled:
-            sigma_body = build_sigma_query_from_compiled(sigma_compiled)
-            if isinstance(body, dict) and isinstance(sigma_body, dict):
-                body["query"] = sigma_body.get("query")
         query = body.get("query") if isinstance(body, dict) else None
         try:
             query_started = time.perf_counter()
