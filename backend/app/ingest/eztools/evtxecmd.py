@@ -11,10 +11,12 @@ from xml.etree import ElementTree as ET
 from dateutil import parser as date_parser
 
 from app.ingest.windows.wer import apply_wer_event_fields
+from app.analysis.command_line import apply_command_assessment
 from app.analysis.suspicious import detect_suspicious_path, detect_suspicious_powershell
 from app.ingest.eztools.base import ArtifactParser, read_delimited_rows
 from app.ingest.normalization.event_data_search import searchable_values, windows_event_data_search_values
 from app.ingest.windows_event_catalog import classify_windows_event as classify_windows_event_catalog
+from app.ingest.windows_event_mapping import risk_score_to_severity, severity_to_risk_score
 from app.services.host_attribution import classify_host_candidate
 
 
@@ -834,6 +836,26 @@ def _apply_event_source(document: dict, provider: object | None, channel: object
         document.setdefault("event", {})["channel"] = normalized_channel
 
 
+def _apply_command_tradecraft(document: dict) -> None:
+    """Judge the record's command line like any other source's (app.analysis.command_line).
+
+    Raw EVTX and EvtxECmd CSVs come through here, not through the generic normalizer, so before
+    this a 4688 or Sysmon 1 running ``vssadmin delete shadows`` or ``iwr ... | iex`` stayed at risk 0.
+    The score and severity are only raised, never lowered.
+    """
+    tags = set(document.get("tags") or [])
+    floor = apply_command_assessment(document, tags)
+    document["tags"] = sorted(tags)
+    if not floor:
+        return
+    score = max(int(document.get("risk_score") or 0), floor)
+    document["risk_score"] = score
+    event = document["event"]
+    if severity_to_risk_score(risk_score_to_severity(score)) > severity_to_risk_score(str(event.get("severity") or "info")):
+        event["severity"] = risk_score_to_severity(score)
+    event["timeline_include"] = True
+
+
 def _normalize_evtx_row(case_id: str, evidence_id: str, artifact_id: str, raw_row: dict, artifact_meta: dict) -> dict:
     raw, lowered = _normalize_row_keys(raw_row)
     source_file = artifact_meta.get("source_path") or artifact_meta.get("name") or "EvtxECmd_Output.csv"
@@ -1335,6 +1357,7 @@ def _normalize_evtx_row(case_id: str, evidence_id: str, artifact_id: str, raw_ro
     if apply_wer_event_fields(document, event_id=event_id, provider=provider, event_data=event_data):
         suspicious_reasons.extend(document.get("suspicious_reasons") or [])
     document["suspicious_reasons"] = sorted(set(reason for reason in suspicious_reasons if reason))
+    _apply_command_tradecraft(document)
     document["raw_summary"] = " | ".join(f"{key}={str(value)[:160]}" for key, value in list(raw.items())[:12] if value not in (None, ""))[:2000]
     document["search_text"] = _build_search_text(document)
     if not timestamp:

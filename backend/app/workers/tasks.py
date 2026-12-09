@@ -4600,6 +4600,7 @@ def _builtin_detection_from_document(document: dict) -> tuple[str, str, str, str
 
 # Command-line tradecraft (app.analysis.command_line), most specific first: (key, name, tags required, message).
 _COMMAND_TRADECRAFT_DETECTIONS: tuple[tuple[str, str, frozenset[str], str], ...] = (
+    ("inhibit_system_recovery_command", "Inhibit System Recovery", frozenset({"inhibit_system_recovery"}), "Shadow copies, backups or Windows recovery were deleted or disabled, the step ransomware takes right before encrypting."),
     ("reverse_shell_command", "Reverse Shell Command", frozenset({"reverse_shell"}), "A command binds a shell to a network connection."),
     ("encoded_payload_executed", "Encoded Payload Executed", frozenset({"encoded_command", "obfuscation"}), "An encoded payload was decoded and run by an interpreter (ClickFix-style lure); the decoded command is in the reasons."),
     ("download_and_execute_command", "Download And Execute Command", frozenset({"download_cradle"}), "Code downloaded from the network was executed directly."),
@@ -4615,6 +4616,7 @@ _SECURITY_SIGNAL_TAGS = frozenset({
     "possible_exfiltration", "defender_tampering", "anti_forensics", "remote_access_tool", "double_extension", "recon",
     "encoded_command", "download_cradle", "detection", "suspicious_persistence", "command_tradecraft", "reverse_shell",
     "defense_evasion", "credential_store_staged", "hidden_program", "credential_staging_folder",
+    "inhibit_system_recovery",
 })
 
 
