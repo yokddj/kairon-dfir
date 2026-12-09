@@ -81,7 +81,36 @@ def _event_from_usn_reason(reason: str | None) -> tuple[str, str]:
     return "ntfs_metadata_observed", "observed"
 
 
+# LogFileParser (lf_* columns) names the NTFS operation of each $LogFile record. Matching words in
+# the whole row instead read "DeleteindexEntryRoot" (a name leaving a folder index, as in a
+# rename) as a deletion.
+_LOGFILE_OPERATION_EVENTS = {
+    "initializefilerecordsegment": ("file_created_observed", "created"),
+    "deallocatefilerecordsegment": ("file_deleted_observed", "deleted"),
+}
+
+
+def _logfile_parser_event(row: dict) -> tuple[str, str] | None:
+    redo = str(row.get("lf_RedoOperation") or "").strip()
+    if not redo:
+        return None
+    attribute = str(row.get("lf_CurrentAttribute") or "").strip()
+    if redo.lower() in _LOGFILE_OPERATION_EVENTS:
+        return _LOGFILE_OPERATION_EVENTS[redo.lower()]
+    if redo == "CreateAttribute" and attribute.startswith("$FILE_NAME"):
+        # The new name of a rename (the old $FILE_NAME is removed just before).
+        return "file_renamed_observed", "renamed"
+    if redo == "CreateAttribute" and attribute.startswith("$DATA:"):
+        return "file_modified_observed", "ads_created"
+    if redo == "UpdateResidentValue" and attribute.startswith("$STANDARD_INFORMATION"):
+        return "file_modified_observed", "timestamps_changed"
+    return "ntfs_metadata_observed", "observed"
+
+
 def _event_from_logfile(row: dict) -> tuple[str, str]:
+    parsed = _logfile_parser_event(row)
+    if parsed:
+        return parsed
     blob = " ".join(str(value) for value in row.values() if value).lower()
     if "delete" in blob:
         return "file_deleted_observed", "deleted"
@@ -150,6 +179,14 @@ def _score_ntfs(row: dict, parser_name: str, path: str | None, event_type: str) 
         if parser_name == "ntfs_logfile" and event_type == "ntfs_metadata_observed":
             reasons.append("$LogFile metadata transaction observed")
             risk = max(risk, 20)
+        # Not judged here: $STANDARD_INFORMATION times of 1601-01-01 in an UpdateResidentValue row.
+        # The update usually writes only part of the attribute (from offset 32, 40, 48...) and
+        # LogFileParser shows the times it did not write as zero; on dfir-lab's sample every
+        # such row was a partial write, including routine updates of a folder.
+        if parser_name == "ntfs_logfile" and str(row.get("lf_RedoOperation") or "") == "CreateAttribute" and str(row.get("lf_CurrentAttribute") or "").startswith("$DATA:"):
+            reasons.append(f"$LogFile: alternate data stream created ({str(row.get('lf_CurrentAttribute'))[len('$DATA:'):]})")
+            tags.extend(["suspicious", "ads"])
+            risk = max(risk, 60)
     elif parser_name == "ntfs_shadowcopy":
         reasons.append("Shadow copy metadata observed")
         risk = 10
@@ -164,7 +201,7 @@ def normalize_ntfs_row(document: dict, row: dict, artifact_meta: dict) -> dict:
     parser_name = str(first_nonempty(row, "NtfsParser") or artifact_meta.get("parser") or "ntfs_generic_raw").lower()
     source_artifact_type = str(artifact_meta.get("artifact_type") or "").strip().lower()
     source_file = normalize_windows_path(str(artifact_meta.get("source_path") or artifact_meta.get("name") or ""))
-    file_path = normalize_windows_path(first_nonempty(row, "FilePath", "FullPath", "Path", "FileName")) or source_file
+    file_path = normalize_windows_path(first_nonempty(row, "FilePath", "FullPath", "Path", "FileName", "lf_FileName")) or source_file
     file_name = basename_windows(file_path)
     folder_path = normalize_windows_path(first_nonempty(row, "ParentPath", "DirectoryPath", "FolderPath")) or parent_windows(file_path)
     event_type = str(first_nonempty(row, "EventType") or "")

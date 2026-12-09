@@ -67,6 +67,11 @@ Main tables:
 
 Firefox downloads can vary by version and are not always extracted as clearly as in Chromium.
 
+Old Chromium History files (schema before 24, Chrome 2013 and earlier) keep the download's URL and
+saved path in the `downloads` row itself (`url`, `full_path`) and their start and end times in Unix
+seconds; they are read as such. Columns a version lacks are read as empty instead of failing the
+file.
+
 Browser artifacts not extracted by default in this flow:
 
 - `Cache`

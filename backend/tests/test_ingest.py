@@ -3321,6 +3321,42 @@ def test_mft_fast_path_populates_all_si_macb_timestamps() -> None:
     assert doc["mft"]["fn_changed"] is None
 
 
+def test_mft_fast_path_flags_the_timestomping_mftecmd_found() -> None:
+    """MFTECmd writes its SI/FN verdict in the SI<FN column. The fast path skipped every timestomp
+    check, so dfir-lab's timestomped coreupdater.exe (SI created 2019, FN created 2026) was
+    indexed as an ordinary file."""
+    raw_row = {
+        "EntryNumber": "40",
+        "FileName": "coreupdater.exe",
+        "Extension": ".exe",
+        "InUse": "True",
+        "ParentPath": r".\Windows\Temp",
+        "Created0x10": "2019-03-15 12:00:00.0000000",
+        "Created0x30": "2026-06-15 09:12:33.4567890",
+        "SI<FN": "True",
+        "uSecZeros": "True",
+    }
+    _, lowered = _normalize_row_keys(raw_row)
+    doc = _build_mft_document_fast("case-1", "ev-1", "art-1", Path("MFTECmd.csv"), {"name": "MFTECmd.csv", "source_path": "MFTECmd.csv"}, raw_row, lowered)
+
+    assert doc["filesystem"]["timestomp_suspected"] is True
+    assert "timestomp_suspected" in doc["tags"]
+    assert "MFT possible timestomping" in doc["suspicious_reasons"]
+    assert "MFT $SI timestamps have no sub-second part" in doc["suspicious_reasons"]
+
+    plain = dict(raw_row, **{"SI<FN": "False"})
+    _, plain_lowered = _normalize_row_keys(plain)
+    plain_doc = _build_mft_document_fast("case-1", "ev-1", "art-1", Path("MFTECmd.csv"), {"name": "MFTECmd.csv", "source_path": "MFTECmd.csv"}, plain, plain_lowered)
+    assert plain_doc["filesystem"]["timestomp_suspected"] is False
+    assert "timestomp_suspected" not in plain_doc["tags"]
+
+
+def test_mft_summary_keeps_rows_mftecmd_marks_as_timestomped() -> None:
+    score, reasons = score_mft_summary_row({"FullPath": r"C:\Data\report.docx", "FileName": "report.docx", "Extension": ".docx", "SI<FN": "True"})
+    assert "timestomp_suspected" in reasons
+    assert score >= 85
+
+
 def test_mft_summary_scoring_prioritizes_case_iocs_and_user_writable_paths() -> None:
     score, reasons = score_mft_summary_row(
         {
@@ -15142,3 +15178,121 @@ def test_watchdog_reconciles_run_exceeding_max_duration(monkeypatch: pytest.Monk
     assert benchmark["status"] == "cancelled"
     assert benchmark["watchdog_status"] == "timed_out_reconciled"
     assert benchmark["watchdog_actions"][-1]["action"] == "cancel_stalled_run"
+
+
+def test_amcache_raw_parser_reads_the_sha1_and_driver_path_where_a_real_hive_keeps_them(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Values as a Windows 10 Amcache.hve holds them (checked against AmcacheParser's output).
+
+    There is no value named SHA1: the hash is the file's identifier behind four zeros (FileId,
+    DriverId). A driver key is named after its path with forward slashes and has no path value.
+    Key paths start with the hive's root key name, so the branch key itself is not a row.
+    """
+    root = "{11517B7C-E79D-4e20-961B-75A811715ADD}"
+    ts = datetime(2020, 9, 19, 1, 32, tzinfo=UTC)
+    file_key = _FakeRegistryKey(
+        f"{root}\\Root\\InventoryApplicationFile\\3dviewer.exe|8b8ceecefcbe7439",
+        values={
+            "ProgramId": "000085eacfe32c63161a8c924ed792d78aa600000904",
+            "FileId": "0000ee05f81b330d2e755d8028ec5da859cf9eae1813",
+            "LowerCaseLongPath": "c:\\program files\\windowsapps\\3dviewer.exe",
+            "Name": "3DViewer.exe",
+        },
+        timestamp=ts,
+    )
+    driver_key = _FakeRegistryKey(
+        f"{root}\\Root\\InventoryDriverBinary\\c:/windows/system32/drivers/1394ohci.sys",
+        values={
+            "DriverName": "1394ohci.sys",
+            "Product": "Microsoft® Windows® Operating System",
+            "DriverCompany": "Microsoft Corporation",
+            "DriverId": "00002b8b64c19fb245b97a274ca412cb309ceae54d90",
+        },
+        timestamp=ts,
+    )
+    roots = {
+        "Root\\InventoryApplication": _FakeRegistryKey(f"{root}\\Root\\InventoryApplication"),
+        "Root\\InventoryApplicationFile": _FakeRegistryKey(f"{root}\\Root\\InventoryApplicationFile", subkeys=[file_key], timestamp=ts),
+        "Root\\InventoryDriverBinary": _FakeRegistryKey(f"{root}\\Root\\InventoryDriverBinary", subkeys=[driver_key], timestamp=ts),
+    }
+    fake_module = _FakeRegistryModule()
+
+    class _Registry(_FakeRegistryModule.Registry):
+        def __init__(self, _: str):
+            super().__init__(_, keys=roots)
+
+    fake_module.Registry = _Registry
+    monkeypatch.setattr("app.ingest.raw_parsers.amcache_parser._load_registry_module", lambda: fake_module)
+    path = tmp_path / "Amcache.hve"
+    path.write_bytes(b"fake")
+    result = AmcacheRawParser().parse(path, case_id="case-1", evidence_id="ev-1", artifact_id="art-1", artifact_meta={"source_path": "C:\\Windows\\AppCompat\\Programs\\Amcache.hve"})
+
+    by_name = {doc["file"]["name"]: doc for doc in result.events}
+    assert set(by_name) == {"3dviewer.exe", "1394ohci.sys"}
+    assert by_name["3dviewer.exe"]["file"]["sha1"] == "ee05f81b330d2e755d8028ec5da859cf9eae1813"
+    driver = by_name["1394ohci.sys"]
+    assert driver["file"]["sha1"] == "2b8b64c19fb245b97a274ca412cb309ceae54d90"
+    assert driver["file"]["path"] == "c:\\windows\\system32\\drivers\\1394ohci.sys"
+    assert driver["amcache"]["publisher"] == "Microsoft Corporation"
+
+
+def test_amcache_program_ids_are_not_taken_for_hashes() -> None:
+    from app.ingest.raw_parsers.amcache_parser import _amcache_sha1
+
+    # A ProgramId is 44 characters too, but it is not read as a hash.
+    assert _amcache_sha1({"programid": "000085eacfe32c63161a8c924ed792d78aa600000904"}) is None
+    assert _amcache_sha1({"fileid": "0000ee05f81b330d2e755d8028ec5da859cf9eae1813"}) == "ee05f81b330d2e755d8028ec5da859cf9eae1813"
+    assert _amcache_sha1({"101": "0000EE05F81B330D2E755D8028EC5DA859CF9EAE1813"}) == "ee05f81b330d2e755d8028ec5da859cf9eae1813"
+    assert _amcache_sha1({"fileid": "not-a-hash"}) is None
+
+
+def test_chromium_history_from_an_old_chrome_is_read(tmp_path: Path) -> None:
+    """History schema 16 (Chrome 2013): downloads has full_path and url and no current_path,
+    target_path or chain table, and its times are Unix seconds. The fixed column list made the
+    query fail, and the whole file was lost, visits included."""
+    import sqlite3
+
+    from app.ingest.browser.sqlite_chromium import parse_chromium_history_sqlite
+
+    path = tmp_path / "History"
+    connection = sqlite3.connect(path)
+    connection.executescript(
+        """
+        CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER, last_visit_time INTEGER, hidden INTEGER, favicon_id INTEGER);
+        CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, from_visit INTEGER, transition INTEGER, segment_id INTEGER, is_indexed INTEGER);
+        CREATE TABLE downloads (id INTEGER PRIMARY KEY, full_path TEXT, url TEXT, start_time INTEGER, received_bytes INTEGER, total_bytes INTEGER, state INTEGER);
+        INSERT INTO urls VALUES (1, 'http://example.org/', 'Example', 1, 0, 13014880000671646, 0, 0);
+        INSERT INTO visits VALUES (1, 1, 13014880000671646, 0, 805306368, 0, 1);
+        INSERT INTO downloads VALUES (1, 'C:\\Users\\Ryan\\Desktop\\ssd.jpg', 'http://upload.wikimedia.org/ssd.jpg', 1370406654, 1362789, 1362789, 1);
+        """
+    )
+    connection.commit()
+    connection.close()
+
+    records, _ = parse_chromium_history_sqlite(path, source_path="C:\\Users\\Ryan\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\History")
+
+    visit = next(record for record in records if "Visit Count" in record)
+    assert visit["URL"] == "http://example.org/"
+    assert visit["Visit Time"].startswith("2013-06-")
+    download = next(record for record in records if "Download URL" in record)
+    assert download["Download URL"] == "http://upload.wikimedia.org/ssd.jpg"
+    assert download["Target Path"] == "C:\\Users\\Ryan\\Desktop\\ssd.jpg"
+    assert download["Filename"] == "ssd.jpg"
+    assert download["Start Time"] == "2013-06-05T04:30:54+00:00"
+
+
+def test_pecmd_reads_a_prefetch_export_with_all_run_times_in_one_column(tmp_path: Path) -> None:
+    from app.ingest.eztools.pecmd import _execution_name, _extract_runs, _normalize_row_keys as _pf_keys
+
+    row = {
+        "SourceFile": "APPLICATIONFRAMEHOST.EXE-8CE9A1EE.pf",
+        "Executable": "APPLICATIONFRAMEHOST.EXE",
+        "RunCount": "7",
+        "LastRun": "2020-09-19 01:07:38.271391",
+        "AllRunTimes": "2020-09-19 01:07:38.271391; 2020-09-18 23:00:03.062904; 1601-01-01 00:00:00",
+        "FilesLoaded": "77",
+    }
+    _, lowered = _pf_keys(row)
+    last_run, previous = _extract_runs(lowered)
+    assert _execution_name(lowered) == "APPLICATIONFRAMEHOST.EXE"
+    assert last_run.startswith("2020-09-19T01:07:38")
+    assert len(previous) == 1 and previous[0].startswith("2020-09-18T23:00:03")

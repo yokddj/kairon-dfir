@@ -10,6 +10,8 @@ Prefetch is a Windows mechanism that records summarized information about progra
 
 The CSVs usually come from Eric Zimmerman's **PECmd**. Raw `.pf` files can be parsed natively within the platform.
 
+A prefetch CSV from another tool is recognised by its `Executable` and `RunCount` columns; a single `AllRunTimes` column (`t1; t2; ...`, unused slots as 1601-01-01) gives the earlier runs, and a `FilesLoaded` that holds only a count is not read as a file list.
+
 ## What it provides in Kairon DFIR
 
 Prefetch helps answer questions such as:
@@ -25,11 +27,11 @@ It does not replace EVTX and does not by itself prove malicious intent, but it a
 
 Kairon DFIR tries to extract at least:
 
-- `ExecutableName`
+- `ExecutableName` / `Executable`
 - `ExecutablePath` when it can be inferred
 - `RunCount`
 - `LastRun` / `LastRunTime`
-- `PreviousRun0..7`
+- `PreviousRun0..7` / `AllRunTimes`
 - `SourceFilename` / `SourceFile`
 - `FilesLoaded`
 - `ReferencedFiles`

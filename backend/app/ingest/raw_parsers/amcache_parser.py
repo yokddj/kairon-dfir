@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 import importlib
+import re
 import struct
 import time
 from urllib.parse import unquote
@@ -17,12 +18,14 @@ AMCACHE_FIELD_ALIASES = {
     "program_id": ("programid", "id", "programidentifier"),
     "program_name": ("programname", "name", "displayname"),
     "program_version": ("programversion", "version"),
-    "publisher": ("publisher", "companyname", "company"),
+    "publisher": ("publisher", "companyname", "company", "drivercompany"),
     "product_name": ("productname", "product"),
     "product_version": ("productversion", "programversion", "version"),
     "file_id": ("fileid", "id"),
-    "file_name": ("filename", "name", "originalfilename"),
-    "file_path": ("path", "fullpath", "filepath", "lowercaselongpath", "longpath", "lowercasepath"),
+    "file_name": ("filename", "name", "originalfilename", "drivername"),
+    # "15" is the full path in the older Root\File layout (Windows 8, early Windows 10), whose
+    # values are numbered rather than named.
+    "file_path": ("path", "fullpath", "filepath", "lowercaselongpath", "longpath", "lowercasepath", "15"),
     "path_hash": ("longpathhash", "pathhash"),
     "sha1": ("sha1",),
     "sha256": ("sha256",),
@@ -35,6 +38,11 @@ AMCACHE_FIELD_ALIASES = {
     "binary_type": ("binarytype", "type"),
     "is_os_component": ("isoscomponent", "oscomponent"),
 }
+# Amcache stores a file's SHA-1 as its identifier, behind four zeros: FileId in
+# InventoryApplicationFile, DriverId in InventoryDriverBinary, value 101 in the older Root\File.
+# There is no value named SHA1, so reading only that left every native row without a hash.
+AMCACHE_SHA1_ID_KEYS = ("sha1", "fileid", "driverid", "101")
+_AMCACHE_SHA1_RE = re.compile(r"^(?:0000)?([0-9a-f]{40})$")
 AMCACHE_PROGRAM_BRANCHES = ("Root\\InventoryApplication", "Root\\Programs")
 AMCACHE_FILE_BRANCHES = (
     ("Root\\InventoryApplicationFile", "file"),
@@ -54,6 +62,21 @@ def amcache_native_available() -> bool:
 
 def _load_registry_module():
     return importlib.import_module("Registry.Registry")
+
+
+def _amcache_sha1(values: dict[str, str]) -> str | None:
+    for key in AMCACHE_SHA1_ID_KEYS:
+        match = _AMCACHE_SHA1_RE.match(str(values.get(key) or "").strip().lower())
+        if match:
+            return match.group(1)
+    return None
+
+
+def _is_branch_root(key_path: str, branch: str) -> bool:
+    # A key path starts with the hive's root key name ("{11517B7C-...}\Root\File"), so it never
+    # equals the branch path: comparing them let the branch key itself through as an empty row.
+    normalized = key_path.rstrip("\\").lower()
+    return normalized == branch.lower() or normalized.endswith("\\" + branch.lower())
 
 
 def _canonicalize_name(value: object) -> str:
@@ -227,7 +250,7 @@ def _build_program_index(registry_module, hive, source_file: str) -> dict[str, d
             continue
         for key in _iter_registry_keys(branch_key):
             key_path = str(key.path())
-            if key_path.rstrip("\\").lower() == branch.lower():
+            if _is_branch_root(key_path, branch):
                 continue
             values = _extract_values(key)
             program_id = _select_value(values, "program_id") or _basename(key_path)
@@ -255,7 +278,13 @@ def _build_row_from_key(*, key, values: dict[str, str], branch_kind: str, source
     program_id = _select_value(values, "program_id") or _basename(key_path)
     linked_program = program_index.get(str(program_id or "")) or {}
     file_path = _normalize_windows_path(_select_value(values, "file_path")) or _normalize_windows_path(linked_program.get("Path"))
-    file_name = _basename(file_path) or _select_value(values, "file_name", "program_name", "product_name") or linked_program.get("FileName") or linked_program.get("ProgramName")
+    if not file_path and branch_kind == "driver":
+        # An InventoryDriverBinary key is named after the driver's path, with forward slashes
+        # ("c:/windows/system32/drivers/1394ohci.sys"); there is no path value.
+        key_name = str(getattr(key, "name", lambda: "")() or "")
+        if "/" in key_name or ":" in key_name:
+            file_path = _normalize_windows_path(key_name.replace("/", "\\"))
+    file_name = _basename(file_path) or _select_value(values, "file_name") or _select_value(values, "program_name", "product_name") or linked_program.get("FileName") or linked_program.get("ProgramName")
     extension = _extension(file_path or file_name)
     program_name = _select_value(values, "program_name", "product_name") or linked_program.get("ProgramName")
     publisher = _select_value(values, "publisher") or linked_program.get("Publisher")
@@ -285,7 +314,7 @@ def _build_row_from_key(*, key, values: dict[str, str], branch_kind: str, source
         "Path": file_path,
         "FileName": file_name,
         "LongPathHash": _select_value(values, "path_hash"),
-        "SHA1": _select_value(values, "sha1"),
+        "SHA1": _amcache_sha1(values),
         "SHA256": _select_value(values, "sha256"),
         "MD5": _select_value(values, "md5"),
         "LinkDate": _select_value(values, "link_date"),
@@ -390,7 +419,7 @@ class AmcacheRawParser(BaseRawParser):
                 continue
             for key in _iter_registry_keys(branch_key):
                 key_path = str(key.path())
-                if key_path.rstrip("\\").lower() == branch.lower() or key_path in seen_key_paths:
+                if _is_branch_root(key_path, branch) or key_path in seen_key_paths:
                     continue
                 seen_key_paths.add(key_path)
                 row = _build_row_from_key(
@@ -418,7 +447,7 @@ class AmcacheRawParser(BaseRawParser):
                 continue
             for key in _iter_registry_keys(branch_key):
                 key_path = str(key.path())
-                if key_path.rstrip("\\").lower() == branch.lower() or key_path in seen_key_paths:
+                if _is_branch_root(key_path, branch) or key_path in seen_key_paths:
                     continue
                 seen_key_paths.add(key_path)
                 row = _build_row_from_key(

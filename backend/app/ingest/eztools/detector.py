@@ -95,7 +95,9 @@ def detect_eztool_output(path: Path, headers: list[str] | None = None) -> dict |
         )
     ):
         return {"tool": "mftecmd", "artifact_type": "mft", "confidence": "headers"}
-    if {"executablename", "runcount"} <= header_set or {"applicationname", "runcount"} <= header_set or {"sourcefilename", "runcount", "lastrun"} <= header_set:
+    # "Executable" is how exports other than PECmd's name the column (dfir-lab's pf.csv); without it
+    # such a file fell through to the recycle bin and jump list guesses on its SourceFile column.
+    if {"executablename", "runcount"} <= header_set or {"executable", "runcount"} <= header_set or {"applicationname", "runcount"} <= header_set or {"sourcefilename", "runcount", "lastrun"} <= header_set:
         return {"tool": "pecmd", "artifact_type": "prefetch", "confidence": "headers"}
     if {"appid", "sourcefile"} <= header_set and ({"targetpath", "path"} & header_set):
         return {"tool": "jlecmd", "artifact_type": "jumplist", "confidence": "headers"}
