@@ -61,6 +61,7 @@ Then restart the backend and worker so the change takes effect.
 | Credential Theft Command | inherits from event | fake AppleScript password prompt, `dscl -authonly`, `security find-generic-password -w`, browser Safe Storage, LSASS/SAM/NTDS dumping, `/etc/shadow` | Same | Yes |
 | Defense Evasion Command | inherits from event | Gatekeeper/SIP off, quarantine attribute removed, Defender disabled, auditd/SELinux/firewall stopped | Same | Yes |
 | Anti-Forensics Command | inherits from event | shell history wiped or disabled, logs cleared | Same | Yes |
+| Inhibit System Recovery | inherits from event (floor high; medium for `resize shadowstorage`) | shadow copies, backups or Windows recovery deleted or disabled (ATT&CK T1490): `vssadmin delete shadows`, `wmic shadowcopy delete`, `Win32_ShadowCopy` deleted from PowerShell, `diskshadow delete shadows`, `wbadmin delete catalog/systemstatebackup/backup`, `bcdedit recoveryenabled no` / `bootstatuspolicy ignoreallfailures`, `reagentc /disable`, `vssadmin resize shadowstorage` | Same | Yes |
 | Suspicious Persistence Entry | inherits from event | launchd job with an Apple-looking label running a non-Apple program, a script in a hidden/temporary folder, inline code; flagged Linux persistence (cron, systemd, ld.so.preload, PAM...) | `macos_launchd`, `linux_persistence` | Yes |
 | Browser Credential Store Staged | high | `Login Data`, `Cookies`, `Web Data`, `Local State`, `key4.db`, `logins.json` or extension storage copied into a temporary or hidden folder (infostealer staging) | UAC bodyfile (hunted at ingest), MFT/USN and any event with `file.path` | Yes |
 | Infostealer Staging Folder | high | a temporary or hidden folder where credential files (browser stores, keychains, SSH keys, wallets) were created within a short burst, found in the file system journal even after it was deleted; lists everything put there | FSEvents (hunted at ingest) | Yes |
@@ -186,9 +187,19 @@ command it really ran. The quoted pattern given to search tools (`grep 'curl|sh'
 --predicate ...`) is ignored. Download-and-execute from a short list of official installers
 (Homebrew, rustup, nvm, oh-my-zsh, Docker, uv...) is kept as a low reason with no detection.
 
-The match names the detection (Download And Execute Command, Encoded Payload Executed, Reverse
-Shell Command, Credential Theft Command, Defense Evasion Command, Anti-Forensics Command) and sets a
-severity floor: high matches score at least 80, medium at least 50.
+The match names the detection (Inhibit System Recovery, Download And Execute Command, Encoded
+Payload Executed, Reverse Shell Command, Credential Theft Command, Defense Evasion Command,
+Anti-Forensics Command) and sets a severity floor: high matches score at least 80, medium at least 50.
+
+**Inhibit System Recovery** (`inhibit_system_recovery_command`) is the step ransomware takes just
+before it encrypts: it deletes the shadow copies and backups and turns off Windows recovery so the
+files cannot be restored (ATT&CK T1490). Deleting is high. `vssadmin resize shadowstorage` is
+medium: shrinking the storage deletes the existing copies too, but administrators also do it.
+Listing or making backups (`vssadmin list shadows`, `vssadmin create shadow`, `wbadmin start
+backup`, `bcdedit /enum`) is not flagged by this rule; `vssadmin create shadow` stays under
+Credential Theft Command because it is how NTDS.dit is copied. The event is placed in the *impact*
+phase of the timeline. When it fires, look at what ran in the minutes after (mass renames, ransom
+notes) and at the parent process (cmd, PowerShell, a service, PsExec).
 
 ### 1c. Infostealer staging and hidden programs
 

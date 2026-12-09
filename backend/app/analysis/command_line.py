@@ -141,6 +141,20 @@ _RULES: tuple[_Rule, ...] = (
     _rule("log_clearing", "high", ("anti_forensics",),
           "Event or system logs cleared",
           r"\bwevtutil(?:\.exe)?\s+cl\b|clear-eventlog\b|\bjournalctl\s+--vacuum|\brm\s+(?:-\S+\s+)*/var/log/|\blog\s+erase\b|>\s*/var/log/(?:auth|secure|syslog|messages|wtmp|btmp|lastlog)\b"),
+    # Impact: recovery removed before encryption (ATT&CK T1490). Every ransomware family does this.
+    _rule("system_recovery_deleted", "high", ("impact", "inhibit_system_recovery"),
+          "Shadow copies, backups or Windows recovery deleted or disabled (ransomware preparation)",
+          r"\bvssadmin(?:\.exe)?[\"']?\s+delete\s+shadows\b"
+          r"|\bwmic(?:\.exe)?[\"']?\s+(?:/\S+\s+)*shadowcopy\s+(?:\S+\s+)*delete\b"
+          r"|win32_shadowcopy\b[^\n]*(?:\.delete\(\)|remove-(?:cim|wmi)(?:instance|object)|\bdelete\b)"
+          r"|(?:remove-(?:cim|wmi)(?:instance|object)|\.delete\(\))[^\n]*win32_shadowcopy\b"
+          r"|\bdiskshadow(?:\.exe)?\b[^\n]*delete\s+shadows\b"
+          r"|\bwbadmin(?:\.exe)?[\"']?\s+delete\s+(?:catalog|systemstatebackup|backup)\b"
+          r"|\bbcdedit(?:\.exe)?\b[^\n]*(?:recoveryenabled\s+(?:no|off|false|0)\b|bootstatuspolicy\s+ignoreallfailures\b)"
+          r"|\breagentc(?:\.exe)?\s+/disable\b"),
+    _rule("shadow_storage_shrunk", "medium", ("impact", "inhibit_system_recovery"),
+          "Shadow copy storage resized (shrinking it deletes the existing shadow copies)",
+          r"\bvssadmin(?:\.exe)?[\"']?\s+resize\s+shadowstorage\b"),
     # Staging and execution.
     _rule("hidden_program_in_temp", "medium", ("suspicious_path",),
           "A hidden program is run from a temporary directory",
@@ -321,3 +335,26 @@ def assess_command(command: str | None) -> CommandAssessment:
 
 # The lowest risk score an event keeps once its command matched, by the match's severity.
 SEVERITY_SCORE_FLOOR = {"low": 20, "medium": 50, "high": 80}
+
+
+def apply_command_assessment(document: dict, tags: set[str]) -> int:
+    """Classify the event's process.command_line, add the tags and reasons, return the score floor.
+
+    Shared by every normalizer that sets a command line (the generic one and EvtxECmd's), so a
+    4688 or Sysmon 1 record from a raw EVTX is judged like the same command from any other source.
+    ``tags`` is updated in place; the reasons are appended to ``document["suspicious_reasons"]``.
+    """
+    command_line = (document.get("process", {}) or {}).get("command_line") or ""
+    assessment = assess_command(command_line)
+    if not assessment:
+        return 0
+    if assessment.severity != "low":
+        # Low is a well-known official installer: the reason is kept, nothing is raised.
+        tags.update({"suspicious_command", "command_tradecraft"})
+        tags.update(assessment.tags)
+    reasons = list(document.get("suspicious_reasons") or [])
+    for reason in assessment.reasons:
+        if reason not in reasons:
+            reasons.append(reason)
+    document["suspicious_reasons"] = reasons
+    return SEVERITY_SCORE_FLOOR.get(assessment.severity or "", 0)

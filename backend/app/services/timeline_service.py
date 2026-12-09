@@ -580,6 +580,7 @@ _FINDING_TYPE_PHASE_ALIASES = {
     "data_staging": "collection",
     "data_transfer": "exfiltration",
     "ransomware": "impact",
+    "inhibit_system_recovery": "impact",
     "log_clearing": "defense_evasion",
     "av_tampering": "defense_evasion",
 }

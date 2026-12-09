@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from dateutil import parser as date_parser
 
-from app.analysis.command_line import SEVERITY_SCORE_FLOOR, assess_command
+from app.analysis.command_line import SEVERITY_SCORE_FLOOR, apply_command_assessment, assess_command
 from app.analysis.staging import executed_from_hidden_location, staged_credential_store
 from app.core.rules import load_suspicious_keywords
 from app.ingest.browser.detector import looks_like_browser_artifact
@@ -1571,19 +1571,7 @@ def _apply_suspicious_tags(document: dict) -> dict:
             tags.update({"hidden_program", "suspicious_path"})
             document["suspicious_reasons"] = list(dict.fromkeys([*(document.get("suspicious_reasons") or []), f"{hiding}: {process_path}"]))
     # Attacker tradecraft in the command, whatever the platform (see app.analysis.command_line).
-    command_assessment = assess_command(command_line)
-    score_floor = 0
-    if command_assessment:
-        if command_assessment.severity != "low":
-            # Low is a well-known official installer: the reason is kept, nothing is raised.
-            tags.update({"suspicious_command", "command_tradecraft"})
-            tags.update(command_assessment.tags)
-        reasons_list = list(document.get("suspicious_reasons") or [])
-        for reason in command_assessment.reasons:
-            if reason not in reasons_list:
-                reasons_list.append(reason)
-        document["suspicious_reasons"] = reasons_list
-        score_floor = SEVERITY_SCORE_FLOOR.get(command_assessment.severity or "", 0)
+    score_floor = apply_command_assessment(document, tags)
     if {"credential_store_staged", "hidden_program"} & tags:
         score_floor = max(score_floor, SEVERITY_SCORE_FLOOR["high"])
 

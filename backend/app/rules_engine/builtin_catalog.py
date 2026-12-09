@@ -124,6 +124,18 @@ BUILTIN_DETECTION_CATALOG: dict[str, BuiltinDetectionDefinition] = {
         false_positives="Desarrolladores que quitan la cuarentena a sus propias compilaciones.",
         investigation_guidance="Ver qué se ejecutó justo después del bypass y su origen (descarga, cuarentena, hash).",
     ),
+    "inhibit_system_recovery_command": BuiltinDetectionDefinition(
+        key="inhibit_system_recovery_command",
+        name="Inhibit System Recovery",
+        description="Comando que borra o desactiva la recuperación del sistema (ATT&CK T1490): vssadmin delete shadows, wmic shadowcopy delete, Win32_ShadowCopy borrado desde PowerShell, diskshadow delete shadows, wbadmin delete catalog/systemstatebackup/backup, bcdedit recoveryenabled no / bootstatuspolicy ignoreallfailures, reagentc /disable. vssadmin resize shadowstorage queda en severidad media.",
+        severity_source="inherits_event_severity",
+        default_enabled=True,
+        evidence="Eventos de creación de procesos de Windows (4688, Sysmon 1), PowerShell 4104, RunMRU y cualquier evento con command line.",
+        fields_consulted=("process.command_line", "tags", "suspicious_reasons"),
+        example_match="vssadmin delete shadows /all /quiet",
+        false_positives="Administradores que limpian copias de sombra o reducen su espacio; software de backup que rota su catálogo.",
+        investigation_guidance="Es el paso previo al cifrado: buscar en los minutos siguientes renombrados masivos, notas de rescate y el proceso padre (cmd, PowerShell, servicio, PsExec). Tratar el host como incidente activo.",
+    ),
     "anti_forensics_command": BuiltinDetectionDefinition(
         key="anti_forensics_command",
         name="Anti-Forensics Command",
