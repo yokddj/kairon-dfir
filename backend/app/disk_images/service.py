@@ -824,6 +824,119 @@ def _preserve_file_times(target: Path, meta) -> None:
         pass
 
 
+def disk_image_without_os_note(volumes: list, installations: list) -> str | None:
+    """What an image with no operating system on it gave, for the evidence page.
+
+    Without it, such an image ended with 0 records and no word why (a data disk, a USB stick, a
+    carving exercise). None when an installation was found: the usual pipeline then applies.
+    """
+    if installations:
+        return None
+    if not volumes:
+        return "No partition or file system was found in this image, so nothing in it could be read."
+    readable = [volume for volume in volumes if getattr(volume, "readable", False)]
+    kinds = ", ".join(sorted({str(getattr(volume, "filesystem_type", None) or "unknown") for volume in volumes}))
+    count = f"{len(volumes)} volume{'s' if len(volumes) != 1 else ''}"
+    if not readable:
+        return f"None of the image's {count} ({kinds}) could be read, so nothing in it was indexed."
+    if any(str(getattr(volume, "filesystem_type", "") or "").lower() == "ntfs" for volume in readable):
+        return (
+            f"No operating system was found on this image ({count}: {kinds}); it looks like a data disk. "
+            "Only the NTFS metadata of its volumes was copied ($MFT, $LogFile, $UsnJrnl). Index the MFT from "
+            "Indexed on demand to search its files and see their timeline."
+        )
+    return f"No operating system was found on this image, and its {count} ({kinds}) are not NTFS: nothing on them is read yet."
+
+
+def _materialize_ntfs_metadata(
+    fs_info: pytsk3.FS_Info,
+    *,
+    out_dir: Path,
+    destination_root: Path,
+    disk_image: DiskImage,
+    volume: DiskVolume,
+    install_id: str | None,
+    file_count: int = 0,
+    bytes_written: int = 0,
+) -> tuple[list[str], list[dict[str, Any]], dict[str, dict[str, Any]], list[str], int, int]:
+    """Copy NTFS's own metadata files ($MFT, $LogFile, $UsnJrnl:$J...) from the volume's true root.
+
+    A narrow, non-recursive scan for those known names: the root and $Extend only. Used for a
+    Windows installation under a drive-letter folder, and for an NTFS volume with no installation
+    at all (a data disk or USB stick), whose file-system timeline is all there is to read.
+    """
+    extracted_files: list[str] = []
+    manifest_entries: list[dict[str, Any]] = []
+    source_map: dict[str, dict[str, Any]] = {}
+    warnings: list[str] = []
+
+    def _regular_file_candidates(dir_path: str, allowed_names: set[str]) -> list[tuple[str, object]]:
+        try:
+            dir_entries = list(fs_info.open_dir(path=dir_path))
+        except Exception:  # noqa: BLE001
+            return []
+        found = []
+        for dir_entry in dir_entries:
+            name_info = getattr(dir_entry.info, "name", None)
+            raw_name = getattr(name_info, "name", None) if name_info else None
+            if not raw_name:
+                continue
+            decoded_name = raw_name.decode("utf-8", "replace")
+            if decoded_name not in allowed_names or not _is_allocated_entry(dir_entry):
+                continue
+            dir_entry_meta = getattr(dir_entry.info, "meta", None)
+            if dir_entry_meta is None or dir_entry_meta.type != pytsk3.TSK_FS_META_TYPE_REG:
+                continue
+            found.append((f"{dir_path.rstrip('/')}/{decoded_name}", dir_entry_meta))
+        return found
+
+    # $UsnJrnl lives nested under $Extend rather than as a true-root
+    # sibling of $MFT -- it needs its own directory scan rather than
+    # the flat top-level one above.
+    candidates = _regular_file_candidates("/", _NTFS_METADATA_FILENAMES - {"$UsnJrnl"})
+    candidates += _regular_file_candidates("/$Extend", {"$UsnJrnl"})
+    for full_path, entry_meta in candidates:
+        file_count += 1
+        if file_count > settings.disk_image_max_files_per_volume:
+            warnings.append("max_files_per_volume_exceeded")
+            break
+        try:
+            relative_path = sanitize_relative_path(full_path.lstrip("/"))
+        except ValueError:
+            warnings.append(f"skipped_invalid_path:{full_path}")
+            continue
+        target = out_dir / relative_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            file_obj = fs_info.open(full_path)
+            if Path(full_path).name.lower() == "$usnjrnl":
+                data = _read_usn_journal_j_stream(file_obj) or b""
+            else:
+                size = int(getattr(entry_meta, "size", 0) or 0)
+                data = b"" if size == 0 else file_obj.read_random(0, size)
+        except Exception:  # noqa: BLE001
+            warnings.append(f"unreadable_file:{full_path}")
+            continue
+        bytes_written += len(data)
+        if bytes_written > settings.disk_image_max_bytes_per_volume:
+            warnings.append("max_bytes_per_volume_exceeded")
+            break
+        target.write_bytes(data)
+        _preserve_file_times(target, entry_meta)
+        relative_output = str(target.relative_to(destination_root))
+        extracted_files.append(relative_output)
+        manifest_entries.append({"path": relative_output, "ignored": False, "reason": None, "size": len(data), "status": "extracted", "local_path": str(target)})
+        source_map[relative_output] = {
+            "disk_image_id": disk_image.id,
+            "disk_volume_id": volume.id,
+            "os_installation_id": install_id,
+            "original_source_path": full_path,
+            "logical_source_path": relative_output,
+            "acquisition_method": "pytsk3_readonly_materialization",
+        }
+    return extracted_files, manifest_entries, source_map, warnings, file_count, bytes_written
+
+
 def _materialize_volume_installation(
     *,
     fs_info: pytsk3.FS_Info,
@@ -942,71 +1055,20 @@ def _materialize_volume_installation(
     # ordinary walk above and must not have the *live* volume's $MFT
     # misattributed to it here.
     if _looks_like_drive_letter_root(install.root_path):
-
-        def _regular_file_candidates(dir_path: str, allowed_names: set[str]) -> list[tuple[str, object]]:
-            try:
-                dir_entries = list(fs_info.open_dir(path=dir_path))
-            except Exception:  # noqa: BLE001
-                return []
-            found = []
-            for dir_entry in dir_entries:
-                name_info = getattr(dir_entry.info, "name", None)
-                raw_name = getattr(name_info, "name", None) if name_info else None
-                if not raw_name:
-                    continue
-                decoded_name = raw_name.decode("utf-8", "replace")
-                if decoded_name not in allowed_names or not _is_allocated_entry(dir_entry):
-                    continue
-                dir_entry_meta = getattr(dir_entry.info, "meta", None)
-                if dir_entry_meta is None or dir_entry_meta.type != pytsk3.TSK_FS_META_TYPE_REG:
-                    continue
-                found.append((f"{dir_path.rstrip('/')}/{decoded_name}", dir_entry_meta))
-            return found
-
-        # $UsnJrnl lives nested under $Extend rather than as a true-root
-        # sibling of $MFT -- it needs its own directory scan rather than
-        # the flat top-level one above.
-        candidates = _regular_file_candidates("/", _NTFS_METADATA_FILENAMES - {"$UsnJrnl"})
-        candidates += _regular_file_candidates("/$Extend", {"$UsnJrnl"})
-        for full_path, entry_meta in candidates:
-            file_count += 1
-            if file_count > settings.disk_image_max_files_per_volume:
-                warnings.append("max_files_per_volume_exceeded")
-                break
-            try:
-                relative_path = sanitize_relative_path(full_path.lstrip("/"))
-            except ValueError:
-                warnings.append(f"skipped_invalid_path:{full_path}")
-                continue
-            target = install_dir / relative_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                file_obj = fs_info.open(full_path)
-                if Path(full_path).name.lower() == "$usnjrnl":
-                    data = _read_usn_journal_j_stream(file_obj) or b""
-                else:
-                    size = int(getattr(entry_meta, "size", 0) or 0)
-                    data = b"" if size == 0 else file_obj.read_random(0, size)
-            except Exception:  # noqa: BLE001
-                warnings.append(f"unreadable_file:{full_path}")
-                continue
-            bytes_written += len(data)
-            if bytes_written > settings.disk_image_max_bytes_per_volume:
-                warnings.append("max_bytes_per_volume_exceeded")
-                break
-            target.write_bytes(data)
-            _preserve_file_times(target, entry_meta)
-            relative_output = str(target.relative_to(destination_root))
-            extracted_files.append(relative_output)
-            manifest_entries.append({"path": relative_output, "ignored": False, "reason": None, "size": len(data), "status": "extracted", "local_path": str(target)})
-            source_map[relative_output] = {
-                "disk_image_id": disk_image.id,
-                "disk_volume_id": volume.id,
-                "os_installation_id": install.id,
-                "original_source_path": full_path,
-                "logical_source_path": relative_output,
-                "acquisition_method": "pytsk3_readonly_materialization",
-            }
+        meta_files, meta_manifest, meta_map, meta_warnings, file_count, bytes_written = _materialize_ntfs_metadata(
+            fs_info,
+            out_dir=install_dir,
+            destination_root=destination_root,
+            disk_image=disk_image,
+            volume=volume,
+            install_id=install.id,
+            file_count=file_count,
+            bytes_written=bytes_written,
+        )
+        extracted_files.extend(meta_files)
+        manifest_entries.extend(meta_manifest)
+        source_map.update(meta_map)
+        warnings.extend(meta_warnings)
     return extracted_files, manifest_entries, source_map, warnings
 
 
@@ -1343,6 +1405,22 @@ def materialize_disk_image_sources(db: Session, evidence: Evidence, *, extract_d
                     continue
                 installs_for_volume = [install for install in persisted_installs if install.disk_volume_id == volume.id]
                 if not installs_for_volume:
+                    if str(volume.filesystem_type or "").lower() == "ntfs":
+                        # A data volume (no operating system on it): before, nothing at all was read
+                        # and the evidence ended with 0 records and no word why.
+                        data_files, data_manifest, data_map, data_warnings, _, _ = _materialize_ntfs_metadata(
+                            fs_info,
+                            out_dir=extract_dir / f"volume-{volume.partition_index}" / "data_volume",
+                            destination_root=extract_dir,
+                            disk_image=disk_image,
+                            volume=volume,
+                            install_id=None,
+                        )
+                        extracted_files.extend(data_files)
+                        manifest_entries.extend(data_manifest)
+                        source_map.update(data_map)
+                        if data_warnings:
+                            volume.warnings_json = list(dict.fromkeys([*(volume.warnings_json or []), *data_warnings]))
                     continue
                 for install in installs_for_volume:
                     volume_files, volume_manifest, volume_map, volume_warnings = _materialize_volume_installation(

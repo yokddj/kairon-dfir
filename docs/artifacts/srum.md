@@ -18,6 +18,9 @@ database.
   same normalizer handles it and a SrumECmd CSV uploaded by the analyst.
 - `artifact.parser` records which one ran: `srum_esedb` or `srumecmd_csv`.
 - The step is offered only when discovery saw a `SRUDB.dat`.
+- A collection holding only `SRUDB.dat` (nothing else for the core ingest) runs the SRUM step
+  when indexing is started, and the evidence page says so. Before, recommended indexing marked such
+  a collection failed ("No supported artifacts") before the SRUM step was queued.
 
 Validated against SrumECmd's own output for the same machine: every column of the
 rows both contain matched (network usage, connections, application resource use,

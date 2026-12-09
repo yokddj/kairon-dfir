@@ -16,6 +16,7 @@ Implemented now:
 - Filesystem-image without partition table
 - Multiple volume discovery
 - Windows and Linux installation detection
+- NTFS data volumes (no operating system on them): their NTFS metadata is read, see [Images with no operating system](#images-with-no-operating-system)
 - Reuse of existing Windows/Linux artifact discovery, parsers, normalizers, indexing, search and timeline
 
 Prepared but not supported yet (AD1 logical images are supported as collections, see
@@ -306,6 +307,26 @@ Linux markers:
 - `/var/lib/systemd`
 - `/home`
 - `/boot`
+
+## Images with no operating system
+
+Artifacts are read from the operating system installations found on the image's volumes. A
+volume with no installation (a data disk, a USB stick, a carving exercise) used to give nothing at
+all: the evidence ended as completed with 0 records and no reason.
+
+Now, on a readable NTFS volume with no installation, NTFS's own metadata files are copied from the
+volume root and `$Extend` (`$MFT`, `$MFTMirr`, `$LogFile`, `$UsnJrnl:$J`, `$Boot`...), the same
+narrow scan used for a Windows installation under a drive-letter folder. The `$MFT` is then indexed
+on demand like any other (**MFT summary** or **Full MFT** in *Indexed on demand*, which the evidence
+page shows for such an image even though its platform is unknown).
+
+The evidence page says what happened: no partition found, no readable volume, an NTFS data disk
+(with the step to run), or volumes in a file system that is not read (ext4, FAT...).
+
+On the dfir-lab training images (two 10-20 MB NTFS images with no installation), 10 metadata files
+are copied from each. The MFT summary of the first gives 36 records with the same two built-in
+detections as its exported `$MFT` read on its own: Possible Timestomping on `coreupdater.exe`, and a
+deleted `update.ps1`.
 
 ## Reuse of existing pipelines
 

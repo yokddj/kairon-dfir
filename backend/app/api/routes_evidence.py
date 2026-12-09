@@ -4535,6 +4535,62 @@ def _queue_recommended_raw_discovery_ingest(item: Evidence, metadata: dict, *, p
     }
 
 
+# Plan steps that read a source discovery saw in the collection, as opposed to steps that work on
+# what the core ingest indexed (Defender, User Activity, Command History).
+SOURCE_BACKED_PLAN_STEPS = frozenset({"srum", "shellbags", "persistence_checks", "mft_full", "mft_summary"})
+
+
+def _no_supported_artifacts_reason(metadata: dict) -> str:
+    """Say what the collection held when nothing in it can be read, instead of a bare failure."""
+    candidates = list(((metadata.get("velociraptor_discovery") or {}).get("candidates")) or [])
+    total_entries = int(metadata.get("total_zip_entries") or 0)
+    if not candidates:
+        files = f"{total_entries} file{'s' if total_entries != 1 else ''}" if total_entries else "no file"
+        return f"Nothing Kairon reads was found in this collection ({files}, none of them a known artifact)."
+    names = sorted({str(candidate.get("display_name") or Path(str(candidate.get("original_path") or "")).name or "?") for candidate in candidates})
+    shown = ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+    return f"Found {len(candidates)} artifact{'s' if len(candidates) != 1 else ''} ({shown}), but none that Kairon can parse yet."
+
+
+def _run_source_steps_without_core_ingest(db: Session, item: Evidence, plan: dict, *, profile: str, force: bool) -> dict:
+    queued_jobs = _enqueue_indexing_plan_steps(item, list(plan.get("runnable_steps") or []), force=force)
+    run = create_indexing_plan_run(plan, queued_jobs)
+    metadata = dict(item.metadata_json or {})
+    step_names = [str(step.get("name") or step.get("id")) for step in plan.get("runnable_steps") or [] if str(step.get("id") or "") in SOURCE_BACKED_PLAN_STEPS]
+    metadata.update(
+        {
+            "indexing_profile": profile,
+            "indexing_plan_run": run,
+            "indexing_plan_steps": run["steps"],
+            "current_phase": "completed",
+            "progress_pct": 100,
+            "current_ingest_run_id": None,
+            "core_ingest_skipped": "no_supported_artifacts",
+        }
+    )
+    # Kept apart from status_reason, which the status repair rewrites ("indexed").
+    metadata["ingest_note"] = (
+        "Nothing in this collection is read by the core ingest; "
+        f"{' and '.join(step_names)} {'reads' if len(step_names) == 1 else 'read'} what it holds."
+    )
+    metadata["status_reason"] = metadata["ingest_note"]
+    item.metadata_json = metadata
+    item.ingest_status = IngestStatus.completed
+    item.processed_at = datetime.now(UTC).replace(tzinfo=None)
+    flag_modified(item, "metadata_json")
+    db.commit()
+    return {
+        "accepted": True,
+        "evidence_id": item.id,
+        "profile": profile,
+        "run_id": run["run_id"],
+        "status": run["status"],
+        "queued_jobs": queued_jobs,
+        "plan": run,
+        "core_ingest_skipped": "no_supported_artifacts",
+    }
+
+
 @router.post("/api/evidences/{evidence_id}/indexing-plan/run")
 def run_evidence_indexing_plan(evidence_id: str, payload: EvidenceIndexingPlanRunRequest | None = None, db: Session = Depends(get_db)) -> dict:
     item = db.get(Evidence, evidence_id)
@@ -4598,16 +4654,22 @@ def run_evidence_indexing_plan(evidence_id: str, payload: EvidenceIndexingPlanRu
             "selected_categories": core_ingest.get("selected_categories") or [],
         }
     if core_ingest and core_ingest.get("reason") == "no_supported_artifacts":
+        source_steps = [step for step in plan.get("runnable_steps") or [] if str(step.get("id") or "") in SOURCE_BACKED_PLAN_STEPS]
+        if source_steps:
+            # Nothing for the core ingest, but a later step reads what the collection holds (a
+            # collection of SRUDB.dat alone). Before, the evidence was marked failed here and the
+            # SRUM step was never queued, so its data could only be indexed by hand.
+            return _run_source_steps_without_core_ingest(db, item, plan, profile=profile, force=bool(payload.force if payload else False))
         metadata = dict(item.metadata_json or {})
         metadata["current_phase"] = "no_supported_artifacts"
-        metadata["status_reason"] = "No supported artifacts were found for recommended indexing."
+        metadata["status_reason"] = _no_supported_artifacts_reason(metadata)
         metadata["current_ingest_run_id"] = None
         item.metadata_json = metadata
         item.ingest_status = IngestStatus.failed
         item.processed_at = datetime.now(UTC).replace(tzinfo=None)
         flag_modified(item, "metadata_json")
         db.commit()
-        raise HTTPException(status_code=400, detail="No supported artifacts found for recommended indexing.")
+        raise HTTPException(status_code=400, detail=metadata["status_reason"])
     queued_jobs = _enqueue_indexing_plan_steps(item, list(plan.get("runnable_steps") or []), force=bool(payload.force if payload else False))
     run = create_indexing_plan_run(plan, queued_jobs)
     metadata["indexing_profile"] = profile
