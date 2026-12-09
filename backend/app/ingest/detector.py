@@ -248,7 +248,25 @@ def _windows_config_registry_hive_kind(path: Path) -> str | None:
     for hive_name in ("system", "sam", "software"):
         if lower_path.endswith(f"\\windows\\system32\\config\\{hive_name}"):
             return hive_name
+    # A hive exported on its own (a ZIP of SYSTEM, SAM and their logs): the exact name is only
+    # trusted together with the registry signature.
+    if path.name.lower() in {"system", "sam", "software"} and is_registry_hive_file(path):
+        return path.name.lower()
     return None
+
+
+def is_registry_hive_file(path: Path) -> bool:
+    """Whether the file starts with the registry hive signature ("regf"). Transaction logs
+    (.LOG1/.LOG2) carry it too; callers match the hive's name first."""
+    return _starts_with(path, b"regf")
+
+
+def is_loose_user_hive(path: Path) -> bool:
+    """NTUSER.DAT or UsrClass.dat copied out under a prefixed name (Administrator_NTUSER.DAT)."""
+    lower_name = path.name.lower()
+    if lower_name in {"ntuser.dat", "usrclass.dat"}:
+        return True
+    return lower_name.endswith(("_ntuser.dat", "-ntuser.dat", "_usrclass.dat", "-usrclass.dat")) and is_registry_hive_file(path)
 
 
 def _starts_with(path: Path, magic: bytes) -> bool:
@@ -291,6 +309,34 @@ def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
             "artifact_type": "wer",
             "profile": "execution_artifact",
             "parser": "wer_report",
+        }
+    # Binary formats of their own, known by the extension: checked before the name hints below, which
+    # would read POWERSHELL.EXE-1A2B3C4D.pf or "Windows PowerShell.lnk" as PowerShell logs.
+    if path.suffix.lower() == ".automaticdestinations-ms":
+        return {
+            "artifact_type": "jumplist",
+            "profile": "file_folder_opening",
+            "parser": "raw_automatic_destinations",
+            "jumplist_artifact_type": "jumplist_automatic_destinations",
+        }
+    if path.suffix.lower() == ".customdestinations-ms":
+        return {
+            "artifact_type": "jumplist",
+            "profile": "file_folder_opening",
+            "parser": "raw_custom_destinations",
+            "jumplist_artifact_type": "jumplist_custom_destinations",
+        }
+    if path.suffix.lower() == ".lnk":
+        return {
+            "artifact_type": "lnk",
+            "profile": "file_folder_opening",
+            "parser": "lnk_raw",
+        }
+    if path.suffix.lower() == ".pf":
+        return {
+            "artifact_type": "prefetch",
+            "profile": "program_execution",
+            "parser": "prefetch_raw",
         }
     if suffix in {".raw", ".mem", ".dmp", ".vmem", ".lime", ".aff4"}:
         platform_hint = "linux" if suffix == ".lime" or any(token in lower_name for token in ["linux", "lime"]) else None
@@ -881,39 +927,13 @@ def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
             "parser": parser,
             "wmi_artifact_type": wmi_subtype,
         }
-    if path.suffix.lower() == ".automaticdestinations-ms":
-        return {
-            "artifact_type": "jumplist",
-            "profile": "file_folder_opening",
-            "parser": "raw_automatic_destinations",
-            "jumplist_artifact_type": "jumplist_automatic_destinations",
-        }
-    if path.suffix.lower() == ".customdestinations-ms":
-        return {
-            "artifact_type": "jumplist",
-            "profile": "file_folder_opening",
-            "parser": "raw_custom_destinations",
-            "jumplist_artifact_type": "jumplist_custom_destinations",
-        }
-    if path.suffix.lower() == ".lnk":
-        return {
-            "artifact_type": "lnk",
-            "profile": "file_folder_opening",
-            "parser": "lnk_raw",
-        }
-    if path.suffix.lower() == ".pf":
-        return {
-            "artifact_type": "prefetch",
-            "profile": "program_execution",
-            "parser": "prefetch_raw",
-        }
     if path.name.lower() == "amcache.hve":
         return {
             "artifact_type": "amcache",
             "profile": "execution_artifact",
             "parser": "amcache_raw",
         }
-    if path.name.lower() in {"ntuser.dat", "usrclass.dat"}:
+    if is_loose_user_hive(path):
         return {
             "artifact_type": "user_activity",
             "profile": "registry",

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from app.ingest.browser.detector import looks_like_browser_artifact
-from app.ingest.detector import classify_artifact
+from app.ingest.detector import classify_artifact, is_loose_user_hive, is_registry_hive_file
 from app.ingest.eztools.base import ensure_csv_field_limit, header_line_delimiter
 from app.ingest.linux.helpers import looks_like_linux_artifact
 from app.ingest.ntfs.helpers import is_ntfs_raw_candidate
@@ -66,7 +66,27 @@ def _is_mft_raw_candidate(path: Path) -> bool:
 
 
 def _is_user_activity_raw_hive_candidate(path: Path) -> bool:
-    return path.name.lower() in {"ntuser.dat", "usrclass.dat"}
+    return is_loose_user_hive(path)
+
+
+# Binary Windows artifacts a ZIP can hold on their own, outside a Windows folder tree (a folder of
+# .pf files, a few .lnk and Jump Lists, an exported hive). Each one has a native parser; before,
+# only CSV/JSON/EVTX-like files of such a ZIP were read and these were dropped without a word.
+_LOOSE_WINDOWS_SUFFIXES = {".pf", ".lnk", ".automaticdestinations-ms", ".customdestinations-ms"}
+_LOOSE_MACHINE_HIVES = {"amcache.hve", "system", "sam", "software"}
+
+
+def _is_loose_windows_artifact(path: Path) -> bool:
+    if path.suffix.lower() in _LOOSE_WINDOWS_SUFFIXES:
+        return True
+    return path.name.lower() in _LOOSE_MACHINE_HIVES and is_registry_hive_file(path)
+
+
+# What else a SYSTEM hive gives, as Velociraptor discovery reads it (app.ingest.velociraptor.discovery).
+_SYSTEM_HIVE_EXTRA_ARTIFACTS = (
+    {"artifact_type": "shimcache", "parser": "shimcache_raw", "profile": "execution_artifact", "source_tool": "native_shimcache", "source_format": "registry_hive"},
+    {"artifact_type": "service", "parser": "windows_service_registry", "profile": "persistence", "source_tool": "native_windows_service", "source_format": "registry_hive"},
+)
 
 
 def list_generic_artifacts(root: Path) -> list[dict]:
@@ -94,6 +114,7 @@ def list_generic_artifacts(root: Path) -> list[dict]:
             or _is_qmgr_raw_candidate(item)
             or _is_mft_raw_candidate(item)
             or _is_user_activity_raw_hive_candidate(item)
+            or _is_loose_windows_artifact(item)
             or is_ntfs_raw_candidate(item)
             or is_windows_ui_raw_candidate(item)
             or looks_like_scheduled_task_xml_path(item)
@@ -115,4 +136,7 @@ def list_generic_artifacts(root: Path) -> list[dict]:
                     "path": item,
                 }
             )
+            if classification["parser"] == "windows_system_hive_facts":
+                for extra in _SYSTEM_HIVE_EXTRA_ARTIFACTS:
+                    artifacts.append({"name": item.name, "source_path": str(item.relative_to(root)), "reason": "system_hive", "path": item, **extra})
     return artifacts
