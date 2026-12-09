@@ -7,8 +7,8 @@ from app.rules_engine.sigma import (
 )
 
 
-def _rule(detection: dict) -> dict:
-    return {"title": "t", "logsource": {"product": "windows"}, "detection": detection}
+def _rule(detection: dict, product: str = "windows") -> dict:
+    return {"title": "t", "logsource": {"product": product}, "detection": detection}
 
 
 def test_a_rule_using_only_mapped_fields_is_executable() -> None:
@@ -28,20 +28,23 @@ def test_an_unmapped_field_makes_the_rule_non_executable() -> None:
     rule that is silently never firing.
     """
     result = analyze_sigma_engine_compatibility(
-        _rule({"sel": {"EventID": 10, "CallTrace|contains": "UNKNOWN"}, "condition": "sel"})
+        _rule({"sel": {"EventID": 400, "Data|contains": "HostApplication=powershell"}, "condition": "sel"})
     )
     assert result["executable_by_current_engine"] is False
     assert result["engine_status"] == "unmapped_field"
-    assert result["unmapped_fields"] == ["CallTrace"]
-    assert "unmapped_field:CallTrace" in result["unsupported_features"]
+    assert result["unmapped_fields"] == ["Data"]
+    assert "unmapped_field:Data" in result["unsupported_features"]
+    # Outside Windows there is no EventData to read a field from.
+    linux = analyze_sigma_engine_compatibility(_rule({"sel": {"CallTrace|contains": "UNKNOWN"}, "condition": "sel"}, product="linux"))
+    assert linux["unmapped_fields"] == ["CallTrace"]
 
 
 def test_the_offending_field_is_named_so_it_can_be_mapped_later() -> None:
     result = analyze_sigma_engine_compatibility(
-        _rule({"sel": {"LogonType": 3, "SomethingElse": "x"}, "condition": "sel"})
+        _rule({"sel": {"Message": "x", "Data": "y"}, "condition": "sel"})
     )
-    assert result["unmapped_fields"] == ["LogonType", "SomethingElse"]
-    assert "LogonType" in result["engine_reason"]
+    assert result["unmapped_fields"] == ["Data", "Message"]
+    assert "Message" in result["engine_reason"]
 
 
 def test_fields_that_fall_back_to_search_text_are_not_treated_as_unmapped() -> None:
@@ -54,13 +57,15 @@ def test_fields_that_fall_back_to_search_text_are_not_treated_as_unmapped() -> N
 
 def test_a_field_mapped_only_onto_event_data_cannot_be_queried() -> None:
     """windows.event_data is indexed with "enabled": false, so a mapping that
-    points only there looks correct and can never match."""
-    assert _detect_unmapped_fields(_rule({"sel": {"OnlyEventData": "x"}, "condition": "sel"})) == ["OnlyEventData"]
+    points only there can never match a query. A Windows rule still reads it in
+    memory; a rule for another product has no EventData to read."""
+    assert _detect_unmapped_fields(_rule({"sel": {"OnlyEventData": "x"}, "condition": "sel"}, product="linux")) == ["OnlyEventData"]
 
     original = dict(SIGMA_FIELD_MAP)
     try:
         SIGMA_FIELD_MAP["OnlyEventData"] = ["windows.event_data.OnlyEventData"]
-        assert _detect_unmapped_fields(_rule({"sel": {"OnlyEventData": "x"}, "condition": "sel"})) == ["OnlyEventData"]
+        assert _detect_unmapped_fields(_rule({"sel": {"OnlyEventData": "x"}, "condition": "sel"}, product="linux")) == ["OnlyEventData"]
+        assert _detect_unmapped_fields(_rule({"sel": {"OnlyEventData": "x"}, "condition": "sel"})) == []
     finally:
         SIGMA_FIELD_MAP.clear()
         SIGMA_FIELD_MAP.update(original)
@@ -89,8 +94,8 @@ def test_a_chain_of_modifiers_does_not_hide_the_field_name() -> None:
 
 def test_an_unmappable_field_is_still_caught_through_a_modifier_chain() -> None:
     assert _detect_unmapped_fields(
-        _rule({"sel": {"CallTrace|contains|all": ["a"]}, "condition": "sel"})
-    ) == ["CallTrace"]
+        _rule({"sel": {"Data|contains|all": ["a"]}, "condition": "sel"})
+    ) == ["Data"]
 
 
 def test_a_rule_with_a_chained_modifier_stays_executable() -> None:
@@ -136,8 +141,19 @@ class TestFieldsAddedFromRealMeasurement:
         assert _detect_unmapped_fields(_rule({"sel": {"OriginalFileName": "PowerShell.EXE"}, "condition": "sel"})) == []
 
     def test_fields_with_nothing_to_point_at_stay_unmapped(self) -> None:
-        for field in ("PipeName", "TargetImage", "CallTrace"):
+        # Data is kept as Data1, Data2... by the parsers; Message and Level are not EventData;
+        # GrandParentImage is in no Windows log.
+        for field in ("Data", "Message", "Level", "GrandParentImage"):
             assert _detect_unmapped_fields(_rule({"sel": {field: "x"}, "condition": "sel"})) == [field], field
+
+    def test_windows_fields_without_a_kairon_field_are_read_from_event_data(self) -> None:
+        """PipeName, TargetImage and CallTrace have no field of their own, but every EVTX
+        parser keeps them under windows.event_data with the names Sigma uses."""
+        from app.rules_engine.sigma import _mapped_sigma_fields
+
+        for field in ("PipeName", "TargetImage", "CallTrace", "LogonType"):
+            assert _detect_unmapped_fields(_rule({"sel": {field: "x"}, "condition": "sel"})) == [], field
+            assert _mapped_sigma_fields(field, windows_rule=True) == ([f"windows.event_data.{field}"], False)
 
     def test_every_mapped_target_is_a_dotted_document_path(self) -> None:
         """Guards against pasting a Sigma name into the target list by mistake."""
@@ -164,13 +180,13 @@ class TestListFormSelections:
             {
                 "selection_eid": {"EventID": 5145},
                 "selection_object": [
-                    {"RelativeTargetName|contains": ["\\lsass", "\\mimidrv"]},
-                    {"RelativeTargetName": ["Windows\\NTDS\\ntds.dit"]},
+                    {"Data|contains": ["\\lsass", "\\mimidrv"]},
+                    {"Data": ["Windows\\NTDS\\ntds.dit"]},
                 ],
                 "condition": "all of selection_*",
             }
         )
-        assert _detect_unmapped_fields(rule) == ["RelativeTargetName"]
+        assert _detect_unmapped_fields(rule) == ["Data"]
         assert analyze_sigma_engine_compatibility(rule)["executable_by_current_engine"] is False
 
     def test_a_list_selection_of_mapped_fields_stays_executable(self) -> None:

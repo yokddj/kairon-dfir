@@ -205,7 +205,7 @@ detection:
 """
     profile = {"event_ids_present": {"1": 5, "22": 5, "4688": 5}}
     # Image suggests process creation, but this rule reads Sysmon 22 records.
-    assert build_sigma_rule_prefilter(parse_sigma_rule(dns_rule)[0], profile)["event_ids"] == []
+    assert build_sigma_rule_prefilter(parse_sigma_rule(dns_rule)[0], profile)["event_ids"] == [22]
     # Without a category or service the field is the only hint there is.
     assert build_sigma_rule_prefilter(parse_sigma_rule(no_logsource)[0], profile)["event_ids"] == [1, 4688]
 

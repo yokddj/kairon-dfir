@@ -17,7 +17,9 @@ NOT_EVALUABLE = {
     "logsource": {"product": "windows"},
     "detection": {
         "selection_eid": {"EventID": 5145},
-        "selection_object": [{"RelativeTargetName|contains": ["\\lsass"]}],
+        # RelativeTargetName, the field of the original report, is now read from EventData; Data
+        # (the unnamed payload of classic PowerShell events) is still a field the engine cannot read.
+        "selection_object": [{"Data|contains": ["\\lsass"]}],
         "condition": "all of selection_*",
     },
 }

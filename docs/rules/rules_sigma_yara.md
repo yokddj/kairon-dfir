@@ -39,6 +39,23 @@ as `detection`. Those records keep their event log channel, which is what marks 
 records. A process from a memory listing or a CSV export has no channel and is not read by Windows
 rules.
 
+### Fields Kairon has no field of its own for
+
+Sigma names Windows fields after the event's EventData values: `LogonType`, `PipeName`,
+`TargetImage`, `CallTrace`, `ShareName`, `RelativeTargetName`... When Kairon has no normalized field
+for one, a Windows rule reads it from the record's own EventData (`windows.event_data`), where the
+EVTX parsers keep those values under the same names. The comparison is the same as for any other
+field: without case, with the rule's modifiers.
+
+A few names are not EventData values in Kairon's records, and a rule that uses them is still
+reported as not runnable instead of running and never firing: `Data` (classic PowerShell events
+keep their unnamed values as `Data1`, `Data2`...), `Message`, `Level`, `Keywords` and
+`GrandParentImage`.
+
+The rule's log source still decides which records it reads. Sysmon categories read only their own
+event id (`process_access` Sysmon 10, `create_remote_thread` 8, `pipe_created` 17/18, `dns_query`
+22...), because EventData names repeat across Sysmon events: `TargetImage` is in both 8 and 10.
+
 ### How a run picks the events it tests
 
 A run never tests a rule against the whole case. For each rule it first asks the index for
@@ -50,7 +67,11 @@ candidates, then applies the rule exactly, in memory, to each candidate:
 - the rule's own values, when the index can find all of them: every value of a list, without
   case. Command lines are searched in `search_text`, which holds the whole command line. Other
   free-text fields (script blocks, registry values, messages) cannot be searched that way; for a
-  rule on them, the log source filters alone choose the candidates.
+  rule on them, the log source filters alone choose the candidates. EventData values are not
+  indexed one by one, but the ingest copies each value of up to 512 characters into
+  `search_text`, so fields Windows keeps short (names, accounts, addresses, codes, flags, paths)
+  are searched there too. A field that can hold longer values (`CallTrace`, `TaskContent`,
+  `ContextInfo`...) leaves the rule to its log source filters.
 
 The candidate search may return more than the rule matches, never less. One search returns at
 most the index's result window (10,000 events by default): a rule with more candidates tests the

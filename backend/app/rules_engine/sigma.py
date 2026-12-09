@@ -126,6 +126,15 @@ WINDOWS_EVENT_LOG_ARTIFACT_TYPES = frozenset({"windows_event", "evtx_raw", "memp
 # from a memory listing, a Defender MPLog line) carry no channel and stay out.
 EVENT_LOG_DERIVED_ARTIFACT_TYPES = frozenset({"process", "powershell", "registry_event", "detection"})
 
+# A Windows rule's field that Kairon does not map is read from the event's own EventData values,
+# by name (see _event_data_field). These names are not EventData values in Kairon's records, so
+# they stay unmapped and the rule is reported as not runnable rather than silently never firing:
+# Data is the unnamed payload of classic PowerShell events (kept as Data1, Data2...), Message,
+# Level and Keywords are not EventData at all, and GrandParentImage is in no Windows log.
+EVENT_DATA_FIELD_PREFIX = "windows.event_data."
+EVENT_DATA_NOT_EVENT_DATA_FIELDS = frozenset({"Data", "Message", "Level", "Keywords", "GrandParentImage"})
+_EVENT_DATA_FIELD_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+
 MODIFIER_SUFFIXES = ("|contains", "|endswith", "|startswith", "|re", "|all")
 SEARCH_TEXT_FALLBACK_FIELDS = {"ScriptBlockText", "Details", "CommandLine", "ParentCommandLine"}
 CONDITION_TOKENS_RE = re.compile(r"\(|\)|\band\b|\bor\b|\bnot\b|[A-Za-z0-9_*]+", re.IGNORECASE)
@@ -138,6 +147,31 @@ SIGMA_EVENT_ID_HINTS = {
     "image_load": [7],
     "pipe_created": [17, 18],
     "powershell": [400, 403, 4103, 4104, 600, 800],
+    # Sysmon's own categories, one event id each (they read the Sysmon log only, see
+    # _SYSMON_ONLY_CATEGORIES). Fields read from EventData are shared between Sysmon events --
+    # TargetImage is in both 8 (CreateRemoteThread) and 10 (ProcessAccess) -- so without the id a
+    # process_access rule would match a remote-thread record.
+    "file_change": [2],
+    "process_termination": [5],
+    "driver_load": [6],
+    "create_remote_thread": [8],
+    "raw_access_thread": [9],
+    "process_access": [10],
+    "registry_add": [12],
+    "registry_delete": [12],
+    "registry_event": [12, 13, 14],
+    "registry_rename": [14],
+    "create_stream_hash": [15],
+    "wmi_event": [19, 20, 21],
+    "dns_query": [22],
+    "file_delete": [23, 26],
+    "clipboard_capture": [24],
+    "process_tampering": [25],
+    "file_block_executable": [27],
+    "file_block_shredding": [28],
+    "file_executable_detected": [29],
+    "sysmon_status": [4, 16],
+    "sysmon_error": [255],
 }
 SIGMA_CATEGORY_EVENT_TYPE_HINTS = {
     # The Linux entries are the records that are a command being run: a line of shell
@@ -289,7 +323,7 @@ def channel_matches_service(channel: str, service: str) -> bool:
     return any(lowered.startswith(pattern[:-1]) if pattern.endswith("*") else lowered == pattern for pattern in patterns)
 
 
-ENGINE_COMPATIBILITY_VERSION = "rules_v5"
+ENGINE_COMPATIBILITY_VERSION = "rules_v6"
 SUPPORTED_MODIFIERS = {"contains", "endswith", "startswith", "re", "all", "windash"}
 UNSUPPORTED_FEATURE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("unsupported_correlation", re.compile(r"\bnear\b|\bwithin\b|\bby\b", re.IGNORECASE)),
@@ -651,6 +685,7 @@ def _detect_unmapped_fields(rule_data: dict) -> list[str]:
     to load, because nobody goes looking for it.
     """
     unmapped: list[str] = []
+    windows_rule = _rule_reads_windows_events(rule_data)
     for extracted in extract_sigma_detection_fields(rule_data):
         # A field can carry a chain of modifiers ("CommandLine|contains|all").
         # _split_field_and_modifier removes one suffix, which is right for
@@ -665,6 +700,10 @@ def _detect_unmapped_fields(rule_data: dict) -> list[str]:
         if base_field in SEARCH_TEXT_FALLBACK_FIELDS:
             continue
         mapped = SIGMA_FIELD_MAP.get(base_field)
+        if windows_rule and (not mapped or all(target.startswith(_NON_QUERYABLE_FIELD_PREFIXES) for target in mapped)):
+            # Not queryable, but read from the event's EventData by the in-memory test.
+            if _event_data_field(base_field):
+                continue
         if not mapped:
             unmapped.append(base_field)
             continue
@@ -813,6 +852,7 @@ def compile_sigma_rule(rule_data: dict) -> dict:
         supported = False
         reason = str(compatibility.get("engine_status") or compatibility.get("engine_reason") or "compile_error")
     condition_rpn = _to_rpn(_tokenize_condition(expanded_condition)) if supported else []
+    windows_rule = _rule_reads_windows_events(rule_data)
     compiled = {
         "compile_status": "compiled" if supported else f"skipped_{reason or 'compile_error'}",
         "compile_error": None if supported else reason,
@@ -823,7 +863,7 @@ def compile_sigma_rule(rule_data: dict) -> dict:
         "engine_compatibility": compatibility,
         "sigma_logsource": metadata.get("logsource") or {},
         "sigma_required_fields": fields,
-        "sigma_field_mappings": {field: _mapped_sigma_fields(field)[0] for field in fields},
+        "sigma_field_mappings": {field: _mapped_sigma_fields(field, windows_rule=windows_rule)[0] for field in fields},
         "supported_features": list(compatibility.get("supported_features") or []),
         "unsupported_features": list(compatibility.get("unsupported_features") or []),
         "condition": condition,
@@ -871,7 +911,7 @@ def compile_sigma_rule(rule_data: dict) -> dict:
         compiled_selection: list[dict[str, object]] = []
         for alternative, block in enumerate(blocks):
             for sigma_field, expected in block.items():
-                mapped_fields, used_fallback = _mapped_sigma_fields(str(sigma_field))
+                mapped_fields, used_fallback = _mapped_sigma_fields(str(sigma_field), windows_rule=windows_rule)
                 base_field, modifier, transforms = parse_field_modifiers(str(sigma_field))
                 expected_values = _flatten_values(expected)
                 if transforms:
@@ -1103,9 +1143,17 @@ def build_sigma_rule_prefilter(rule_data: dict, case_profile: dict) -> dict:
         if not candidate_channels:
             for hinted_service in SIGMA_CATEGORY_SERVICE_HINTS.get(category, []):
                 candidate_channels.update(channel for channel in channels_present if channel_matches_service(channel, hinted_service))
+    field_exists_is_superset = True
     for field in extract_sigma_detection_fields(rule_data):
-        mapped_fields, _ = _mapped_sigma_fields(field)
+        mapped_fields, _ = _mapped_sigma_fields(field, windows_rule=product == "windows")
+        queryable = [mapped_field for mapped_field in mapped_fields if not mapped_field.startswith(_NON_QUERYABLE_FIELD_PREFIXES)]
+        if not queryable:
+            # An event matched through a field read from EventData may carry none of the rule's
+            # indexed fields: asking for one of them to exist would drop it.
+            field_exists_is_superset = False
         for mapped_field in mapped_fields:
+            if mapped_field.startswith(_NON_QUERYABLE_FIELD_PREFIXES):
+                continue
             field_exists.add(mapped_field)
             hinted_category = SIGMA_FIELD_CATEGORY_HINTS.get(mapped_field)
             # The event ids a field suggests only stand in for a log source the rule does not
@@ -1116,6 +1164,8 @@ def build_sigma_rule_prefilter(rule_data: dict, case_profile: dict) -> dict:
                 candidate_event_ids.update(SIGMA_EVENT_ID_HINTS.get(hinted_category, []))
     if event_ids_present and candidate_event_ids:
         candidate_event_ids.intersection_update(event_ids_present)
+    if not field_exists_is_superset:
+        field_exists.clear()
 
     return {
         "product": product or None,
@@ -1145,6 +1195,19 @@ def build_sigma_rule_prefilter_from_compiled(compiled_rule: dict, case_profile: 
         selections[str(selection_name)] = selection
     pseudo_rule["detection"].update(selections)
     return build_sigma_rule_prefilter(pseudo_rule, case_profile)
+
+
+def _sigma_target_available(mapped_field: str, available_fields: set[str]) -> bool:
+    """Whether the case can hold a value for ``mapped_field``.
+
+    EventData values are not indexed one by one, so the index cannot say which exist; a case with
+    Windows event records has the block, and the in-memory test finds out per event.
+    """
+    if mapped_field in available_fields:
+        return True
+    if mapped_field.startswith(EVENT_DATA_FIELD_PREFIX):
+        return "windows.event_data" in available_fields or "windows.event_id" in available_fields
+    return False
 
 
 def preflight_sigma_rule(rule_data: dict, case_profile: dict, *, enabled: bool = True) -> dict:
@@ -1194,8 +1257,8 @@ def preflight_sigma_rule(rule_data: dict, case_profile: dict, *, enabled: bool =
     missing_fields: list[str] = []
     partial_support = False
     for field in fields:
-        mapped_fields, used_fallback = _mapped_sigma_fields(field)
-        if not any(mapped_field in available_fields for mapped_field in mapped_fields):
+        mapped_fields, used_fallback = _mapped_sigma_fields(field, windows_rule=product == "windows")
+        if not any(_sigma_target_available(mapped_field, available_fields) for mapped_field in mapped_fields):
             missing_fields.append(field)
         elif used_fallback:
             partial_support = True
@@ -1261,7 +1324,7 @@ def preflight_compiled_sigma_rule(compiled_rule: dict, case_profile: dict, *, en
         for items in selections.values():
             clause_list.extend(items or [])
         used_fallback = any(str(clause.get("base_field") or "") == field and bool(clause.get("used_fallback")) for clause in clause_list)
-        if not any(mapped_field in available_fields for mapped_field in mapped_fields):
+        if not any(_sigma_target_available(mapped_field, available_fields) for mapped_field in mapped_fields):
             missing_fields.append(field)
         elif used_fallback:
             partial_support = True
@@ -1293,7 +1356,26 @@ def _split_field_and_modifier(field: str) -> tuple[str, str | None]:
     return field, None
 
 
-def _mapped_sigma_fields(field: str) -> tuple[list[str], bool]:
+def _event_data_field(base_field: str) -> str | None:
+    """Where a Windows rule's field is read when Kairon has no field of its own for it.
+
+    Sigma's Windows rules name fields after the event's EventData values (LogonType, PipeName,
+    TargetImage, ShareName...), and every EVTX parser here keeps those values under
+    windows.event_data with the same names. That block is not indexed (it is mapped with
+    "enabled": false), so it cannot be queried, but it is in every record read back, and the
+    in-memory test reads it there.
+    """
+    if base_field in EVENT_DATA_NOT_EVENT_DATA_FIELDS or not _EVENT_DATA_FIELD_NAME_RE.match(base_field):
+        return None
+    return f"{EVENT_DATA_FIELD_PREFIX}{base_field}"
+
+
+def _rule_reads_windows_events(rule_data: Mapping | None) -> bool:
+    logsource = (rule_data or {}).get("logsource") if isinstance(rule_data, Mapping) else None
+    return str((logsource or {}).get("product") or "").strip().lower() == "windows"
+
+
+def _mapped_sigma_fields(field: str, *, windows_rule: bool = False) -> tuple[list[str], bool]:
     # Everything before the first pipe is the field; the rest are modifiers.
     # _split_field_and_modifier removes one recognised suffix, so a chain like
     # "CommandLine|contains|all" came back as "CommandLine|contains" and was
@@ -1306,6 +1388,10 @@ def _mapped_sigma_fields(field: str) -> tuple[list[str], bool]:
         return mapped, False
     if base_field in SEARCH_TEXT_FALLBACK_FIELDS:
         return ["search_text"], True
+    if windows_rule:
+        event_data_field = _event_data_field(base_field)
+        if event_data_field:
+            return [event_data_field], False
     return [base_field], False
 
 
@@ -1525,7 +1611,7 @@ def _match_scalar(actual_values: list[str], expected: object, modifier: str | No
     return any(actual.lower() == exp.lower() for exp in expected_values for actual in actual_values)
 
 
-def _match_selection(selection_name: str, selection: object, document: dict, *, keywords_enabled: bool = False) -> tuple[bool, dict[str, object], list[str]]:
+def _match_selection(selection_name: str, selection: object, document: dict, *, keywords_enabled: bool = False, windows_rule: bool = False) -> tuple[bool, dict[str, object], list[str]]:
     if keywords_enabled and _is_keyword_selection(selection):
         keywords = _keyword_values(selection)
         for mapped_field in _mapped_sigma_fields(KEYWORD_PSEUDO_FIELD)[0]:
@@ -1536,7 +1622,7 @@ def _match_selection(selection_name: str, selection: object, document: dict, *, 
     if _is_map_list_selection(selection):
         qualities: list[str] = []
         for block in selection:
-            matched, fields, quality = _match_selection(selection_name, block, document)
+            matched, fields, quality = _match_selection(selection_name, block, document, windows_rule=windows_rule)
             qualities.extend(quality)
             if matched:
                 return True, fields, qualities
@@ -1546,7 +1632,7 @@ def _match_selection(selection_name: str, selection: object, document: dict, *, 
     matched_fields: dict[str, object] = {}
     data_quality: list[str] = []
     for sigma_field, expected in selection.items():
-        mapped_fields, used_fallback = _mapped_sigma_fields(str(sigma_field))
+        mapped_fields, used_fallback = _mapped_sigma_fields(str(sigma_field), windows_rule=windows_rule)
         _, modifier, transforms = parse_field_modifiers(str(sigma_field))
         if transforms:
             expected = apply_value_transforms([str(item) for item in _flatten_values(expected)], transforms)
@@ -1659,7 +1745,7 @@ def evaluate_sigma_rule(rule_data: dict, document: dict) -> dict:
         aggregate_quality: list[str] = []
         for selection_name in expanded:
             if selection_name not in selection_results:
-                selection_results[selection_name] = _match_selection(selection_name, detection.get(selection_name), document, keywords_enabled=_keywords_supported(rule_data))
+                selection_results[selection_name] = _match_selection(selection_name, detection.get(selection_name), document, keywords_enabled=_keywords_supported(rule_data), windows_rule=_rule_reads_windows_events(rule_data))
             matched, fields, quality = selection_results[selection_name]
             if matched:
                 aggregate_match = True
@@ -1849,12 +1935,62 @@ SEARCH_TEXT_PATTERN_CHAR_BUDGET = 800
 SEARCH_TEXT_COVERED_TEXT_FIELDS = frozenset({"process.command_line"})
 SEARCH_TEXT_SUBSTRING_FIELD = "search_text.wildcard_lc"
 SEARCH_TEXT_TRUNCATED_FLAG = "search_text_truncated"
+# EventData values are not indexed field by field, but the ingest copies each one into search_text
+# (app.ingest.normalization.event_data_search) unless it is a placeholder ("-", "0x0"...) or longer
+# than 512 characters. So a search_text clause only stands in for fields whose values Windows keeps
+# short: names, accounts, addresses, codes, flags and paths. Measured on 29,659 event log records from
+# four parsers, every EventData value of 512 characters or less was in its record's search_text; the
+# ones missing were all longer (CallTrace, TaskContent, ScriptBlockText...). Fields outside this list
+# leave the rule to its log source filters.
+EVENT_DATA_SHORT_FIELDS = frozenset({
+    "AccessMask", "AccountName", "Action", "Address", "AppName", "Application", "ApplicationPath",
+    "AuthenticationPackageName", "CallerProcessName", "ClientAddress", "ClientProcessId",
+    "CreationUtcTime", "DestAddress", "DestPort", "Destination", "DestinationHostname",
+    "ErrorCode", "ExceptionCode", "FileName", "FileVersion", "FilterName", "FilterOrigin", "GrantedAccess", "Hash",
+    "HiveName", "ImageName", "Initiated", "IpAddress", "IpPort", "IsatapRouter", "KeyLength",
+    "LayerRTID", "LocalName", "LogonId", "LogonProcessName", "LogonType", "ModifyingApplication",
+    "ModuleName", "NewName", "NewTargetUserName", "NewUacValue", "ObjectClass", "ObjectServer",
+    "ObjectValueName", "OldTargetUserName", "OldUacValue", "PackageFullName", "PackagePath",
+    "ParentProcessId", "ParentUser", "Path", "PipeName", "PreAuthType", "ProcessId", "ProcessPath",
+    "Protocol", "ProviderContextName", "RelativeTargetName", "RemoteAddress", "RemoteName",
+    "SamAccountName", "ServerAddress", "ServerName", "Service", "ServiceStartType", "ServiceType",
+    "ShareLocalPath", "ShareName", "Signature", "SignatureStatus", "Signed", "SourceAddress",
+    "SourceFilename", "SourceHostname", "SourceImage", "SourceIsIpv6", "SourceName", "SourceUser",
+    "StartAddress", "StartFunction", "StartModule", "State", "Status", "SubStatus",
+    "SubcategoryGuid", "SubjectDomainName", "SubjectLogonId", "SubjectUserSid", "TargetImage",
+    "TargetName", "TargetOutboundUserName", "TargetParentProcessId", "TargetServerName",
+    "TargetSid", "TargetUserSid", "TaskName", "TicketEncryptionType", "TicketOptions", "UserName",
+    "Workstation", "WorkstationName",
+})
+# Values the ingest leaves out of search_text (app.ingest.normalization.event_data_search), plus
+# "false", which it drops when a parser stores the boolean. Kept in step by a test.
+EVENT_DATA_UNSEARCHED_VALUES = frozenset({"-", "--", "0x0", "0", "n/a", "null", "none", "%%1833", "%%1843", "false"})
 _SEARCH_TEXT_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+")
 
 
 def _search_text_form(value: str) -> str:
     """A value as it appears in search_text.wildcard_lc."""
     return re.sub(r"\s+", " ", _SEARCH_TEXT_CONTROL_CHARS.sub(" ", value.replace("\x00", ""))).strip().lower()
+
+
+def _event_data_value_in_search_text(form: str, modifier: str | None) -> bool:
+    """Whether every EventData value the rule value matches is sure to be in search_text.
+
+    A value the rule matches is left out only when it is a placeholder; that can happen when the
+    rule value is (for its modifier) part of one.
+    """
+    if not form:
+        return False
+    for unsearched in EVENT_DATA_UNSEARCHED_VALUES:
+        if modifier is None and form == unsearched:
+            return False
+        if modifier == "startswith" and unsearched.startswith(form):
+            return False
+        if modifier == "endswith" and unsearched.endswith(form):
+            return False
+        if modifier == "contains" and form in unsearched:
+            return False
+    return True
 
 
 def _escape_wildcard_backslash(value: str) -> str:
@@ -1935,6 +2071,23 @@ def build_sigma_query_from_compiled(compiled_rule: dict, *, field_exact: Mapping
                             linux_should.append(_linux_clause("wildcard", mapped_field, f"*{value}*"))
                         elif modifier == "re":
                             linux_should.append(_linux_clause("regexp", mapped_field, value))
+                    continue
+                if mapped_field.startswith(_NON_QUERYABLE_FIELD_PREFIXES):
+                    # EventData is not indexed field by field; its short values are in search_text.
+                    event_data_name = mapped_field.rsplit(".", 1)[-1]
+                    if f"{EVENT_DATA_FIELD_PREFIX}{event_data_name}" in mapped_fields and not mapped_field.startswith(EVENT_DATA_FIELD_PREFIX):
+                        # winlog.event_data is the same EventData block, kept under a second name.
+                        continue
+                    if not mapped_field.startswith(EVENT_DATA_FIELD_PREFIX) or event_data_name not in EVENT_DATA_SHORT_FIELDS or modifier == "re":
+                        content_is_superset = False
+                        continue
+                    for value in values:
+                        form = _search_text_form(value)
+                        if not _event_data_value_in_search_text(form, modifier):
+                            content_is_superset = False
+                            break
+                        should.append({"wildcard": {SEARCH_TEXT_SUBSTRING_FIELD: {"value": f"*{_escape_wildcard_backslash(form)}*"}}})
+                    uses_search_text = True
                     continue
                 if field_exact is not None:
                     if mapped_field not in field_exact:
