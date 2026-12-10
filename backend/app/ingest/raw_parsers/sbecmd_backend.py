@@ -22,6 +22,7 @@ from app.core.storage import build_evidence_root
 from app.ingest.identity_extraction import is_valid_username
 from app.ingest.normalizer import normalize_file
 from app.ingest.raw_parsers.recmd_backend import _archive_paths, _extract_hive_from_archive, find_user_activity_hives
+from app.ingest.user_hives import profile_user_for_hive
 
 
 SBECMD_BACKEND_CSV = "sbecmd_csv"
@@ -166,7 +167,7 @@ def iter_sbecmd_batches(
                 errors.append({"source_path": source_path, "error": (result.stderr or result.stdout or f"exit_{result.returncode}")[-1000:]})
                 continue
         hives_processed += 1
-        profile_user = str(hive.get("profile_user") or "") or None
+        profile_user = str(hive.get("profile_user") or "") or profile_user_for_hive(source_path, Path(hive_path))
         meta = {
             **artifact_meta,
             "name": "SBECmd Shellbags",

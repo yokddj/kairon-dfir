@@ -110,11 +110,18 @@ sit in it, recognised by extension or by name and signature:
   registry signature (`regf`). A `SYSTEM` hive gives the host facts, ShimCache and services, as in a
   collection; `SAM` gives the local accounts; `SOFTWARE` the user profiles.
 - `NTUSER.DAT` and `UsrClass.dat`, also under a prefixed name such as `Administrator_NTUSER.DAT`
-  when the file has the registry signature. In such a ZIP they are listed as one inventory record;
-  their keys are read only in collections (see below).
+  when the file has the registry signature. The ingest lists each as one inventory record; after
+  it, the **User activity** (RECmd: UserAssist, RecentDocs, RunMRU, OpenSaveMRU) and **Shellbags**
+  (SBECmd) steps read them as they read a profile's hives in a collection. The user is the
+  name's prefix (`Administrator`); for a bare `NTUSER.DAT`, the profile folder the hive itself
+  records (`Shell Folders`, `C:\Users\<name>\Desktop`). A bare `UsrClass.dat` names no user, so
+  its Shellbags have none.
 
-Transaction logs (`.LOG1`, `.LOG2`) are not applied: a hive that was not cleanly closed is read as
-written. On the dfir-lab training samples, a ZIP of 197 Prefetch files and their PECmd CSV used to
+Transaction logs (`.LOG1`, `.LOG2`) are not applied by the native hive parsers (`SYSTEM`, `SAM`,
+`SOFTWARE`, `Amcache.hve`): a hive that was not cleanly closed is read as written. On the dfir-lab
+training samples, a ZIP with `Administrator_NTUSER.DAT`, `NTUSER.DAT` and `UsrClass.dat` gives
+101 user activity records (UserAssist, RecentDocs, OpenSaveMRU) of `Administrator` and
+`mortysmith`, and 5 Shellbags. Also on those samples, a ZIP of 197 Prefetch files and their PECmd CSV used to
 index the CSV only; the `.pf` files are now read too (196; the other one is all zeros). A `SYSTEM`
 hive gives 183 ShimCache entries where AppCompatCacheParser lists 266: 83 of the extra rows are
 packaged (UWP) apps, which the native parser leaves out, and one comes from the transaction log.

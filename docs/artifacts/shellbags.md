@@ -3,7 +3,8 @@
 ## What the app supports
 
 - Raw `UsrClass.dat` and `NTUSER.DAT` of each user profile (Velociraptor or KAPE
-  collections, uploaded folders): the **Shellbags** step of recommended indexing (or
+  collections, uploaded folders), or exported on their own into a plain ZIP (`UsrClass.dat`,
+  `Administrator_NTUSER.DAT`; a bare `UsrClass.dat` names no user): the **Shellbags** step of recommended indexing (or
   `POST /api/evidences/{id}/shellbags-index`) runs Eric Zimmerman's **SBECmd** on the
   Linux worker (`backend/app/ingest/raw_parsers/sbecmd_backend.py`). Each hive is
   staged in its own folder with its `.LOG1`/`.LOG2` transaction logs when the
