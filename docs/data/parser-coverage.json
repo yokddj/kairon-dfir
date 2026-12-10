@@ -23,7 +23,7 @@
     "display_name": "$MFT / MFTECmd",
     "status": "stable",
     "input_formats": ["CSV", "JSON", "JSONL", "raw $MFT inventory"],
-    "recognized_filenames": ["$MFT", "MFTECmd*.csv", "*mft*.jsonl"],
+    "recognized_filenames": ["$MFT", "MFT", "MFT.bin", "MFTECmd*.csv", "*mft*.jsonl"],
     "source_tools": ["MFTECmd", "KAPE", "Velociraptor", "manual ZIP collections"],
     "evidence_types": ["kape_archive", "velociraptor_zip", "parsed_folder", "csv", "json", "jsonl"],
     "normalized_fields": ["timestamp", "host", "file.path", "file.name", "file.extension", "file.size", "event.action", "source_file"],
@@ -32,7 +32,7 @@
     "timeline_supported": true,
     "host_aware": true,
     "multi_host_supported": true,
-    "limitations": ["Full MFT indexing is explicit because volume can be high", "Raw $MFT detection can be inventory-only unless parsed output is available", "Filesystem timeline is opt-in"],
+    "limitations": ["Full MFT indexing is explicit because volume can be high", "Raw $MFT detection can be inventory-only unless parsed output is available", "Filesystem timeline is opt-in", "SI<FN (possible timestomping) raises a detection; it is a lead, not proof"],
     "test_coverage": "partial",
     "docs_url": "docs/artifacts/filesystem_mft_usn.md",
     "notes": "MFTECmd CSV/JSON/JSONL outputs are the supported path for searchable MFT records."
@@ -70,7 +70,7 @@
     "timeline_supported": true,
     "host_aware": true,
     "multi_host_supported": true,
-    "limitations": ["Prefetch is execution evidence but has no parent process or command line", "PECmd raw rebuild is disabled on Linux; internal raw parser is active", "Unsupported PF versions may produce partial records"],
+    "limitations": ["Prefetch is execution evidence but has no parent process or command line", "PECmd raw rebuild is disabled on Linux; internal raw parser is active", "Unsupported PF versions may produce partial records", "A prefetch CSV from another tool is read by its Executable and RunCount columns"],
     "test_coverage": "partial",
     "docs_url": "docs/artifacts/prefetch.md",
     "notes": "Native raw PF parser is the default path; PECmd output is accepted when provided."
@@ -184,7 +184,7 @@
     "timeline_supported": true,
     "host_aware": true,
     "multi_host_supported": true,
-    "limitations": ["Amcache is inventory/presence context, not proof of execution", "Advanced AmcacheParser output is separate from default Search unless selected", "Raw coverage is scoped to implemented fields"],
+    "limitations": ["Amcache is inventory/presence context, not proof of execution", "Advanced AmcacheParser output is separate from default Search unless selected", "Raw coverage is scoped to implemented fields", "SHA-1 is taken from FileId/DriverId, behind four zeros"],
     "test_coverage": "partial",
     "docs_url": "docs/artifacts/execution_artifacts.md",
     "notes": "Native/default and advanced external outputs are both represented."

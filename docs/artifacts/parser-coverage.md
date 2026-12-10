@@ -20,14 +20,14 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 | Family | Status | Input formats | Source tools | Main views | Key limitations |
 | --- | --- | --- | --- | --- | --- |
 | Windows Event Logs / EVTX | stable | EVTX, CSV, JSON, JSONL | EvtxECmd, Velociraptor, KAPE | Search, Timeline, Detections, Command History, Process Graph | Field richness depends on event payload and audit policy. |
-| $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Search, Timeline | Full indexing is explicit because volume can be high. |
+| $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Search, Timeline, Detections | Full indexing is explicit because volume can be high. A copy without the `$` (`MFT`, `MFT.bin`) is recognised by its `FILE` signature. `SI<FN` (possible timestomping) raises a detection; it is a lead, not proof. |
 | USN Journal | stable | raw `$J`, CSV, JSON, JSONL | MFTECmd (raw `$J` on the Linux worker), MFTECmd parsed output | Search, Timeline, Detections | Raw `$J` is read by the USN Journal indexing step; without the volume's `$MFT` records have no folder. Only what the journal has not overwritten. |
-| Prefetch | stable | PF, CSV | native raw parser, PECmd CSV | Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
+| Prefetch | stable | PF, CSV | native raw parser, PECmd CSV, other prefetch CSVs (`Executable`, `RunCount`) | Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
 | Registry / RECmd | partial | CSV, raw hives | RECmd, KAPE, Velociraptor | Search, Timeline | Not every registry key has a semantic parser. |
 | Windows Error Reporting | experimental | Report.wer, EVTX 1000/1001/1002 | native raw parser, EVTX normalizers | Search, Timeline | Crash dumps are kept, not analysed; localized signature names are read by position for known report types only. |
 | LNK | stable | LNK, CSV | native raw parser, LECmd | Search, Timeline | LNK interaction is not guaranteed execution. |
 | Jump Lists | stable | automaticDestinations, customDestinations, CSV | native raw parser, JLECmd | Search, Timeline | Recent-item activity is not direct execution proof. |
-| Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Search, Timeline | Inventory/presence context, not proof of execution. |
+| Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Search, Timeline | Inventory/presence context, not proof of execution. SHA-1 comes from `FileId`/`DriverId`. |
 | Shimcache / AppCompat | stable | CSV, registry-derived rows | AppCompatCacheParser, ShimCacheParser | Search, Timeline | Execution semantics are cautious and OS-dependent. |
 | Scheduled Tasks | stable | XML, CSV, JSON, JSONL | Task Scheduler XML, KAPE, Velociraptor | Search, Timeline, Detections | Presence requires context. |
 | Services | stable | CSV, registry-derived rows | Velociraptor, RECmd, KAPE | Search, Timeline, Detections | Not every service is malicious. |
@@ -110,7 +110,7 @@ Kairon documents compatible outputs, but does not redistribute third-party colle
 | Hayabusa | Detection-style output may be recognized as EVTX/detection context when exported to compatible structured rows. It is not a replacement for raw EVTX parsing. |
 | Chainsaw | Not documented as a stable parser family. Compatible outputs may be searchable if exported as generic CSV/JSON with recognizable fields, but no first-class support is claimed. |
 | SIFT | Kairon does not integrate SIFT as a collector. Files exported from SIFT workflows may be ingested if they match supported formats. |
-| Manual ZIP collections | Supported when files match recognized filenames, extensions or headers. Unsupported files are preserved/detected but may not generate artifacts. |
+| Manual ZIP collections | Supported when files match recognized filenames, extensions or headers: loose Prefetch, LNK, Jump Lists, `Amcache.hve` and `SYSTEM`/`SAM`/`SOFTWARE` hives are read without a Windows tree (see [Loose Windows artifacts in a ZIP](../evidence/ingestion.md#loose-windows-artifacts-in-a-zip)). Unsupported files are preserved/detected but may not generate artifacts. |
 
 ## Memory Analysis Backends
 
