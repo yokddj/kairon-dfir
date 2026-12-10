@@ -4,7 +4,6 @@ from collections import Counter
 from functools import lru_cache
 import hashlib
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import time
@@ -12,7 +11,8 @@ import time
 from app.core.config import get_settings
 from app.core.storage import build_evidence_root, evidence_staging_dir, sanitize_relative_path
 from app.ingest.eztools.recmd import parse_recmd_file
-from app.ingest.identity_extraction import extract_user_from_path, is_valid_username
+from app.ingest.identity_extraction import is_valid_username
+from app.ingest.user_hives import is_loose_user_hive_path, is_user_hive_path, profile_user_for_hive, profile_user_from_hive_path
 
 
 RECMD_BACKEND_CSV = "recmd_csv"
@@ -33,7 +33,6 @@ _ARTIFACT_TYPE_TO_LABEL = {
     "runmru": "RunMRU",
     "opensavemru": "OpenSaveMRU",
 }
-_USER_HIVE_RE = re.compile(r"(^|/|\\)users(/|\\)([^/\\]+)(/|\\)", re.I)
 
 
 def _recmd_dll_path() -> Path:
@@ -117,19 +116,19 @@ def _archive_paths(archive_path: Path) -> list[str]:
 
 
 def _is_user_activity_hive_path(value: str) -> bool:
-    normalized = value.replace("\\", "/").lower()
-    if "/users/" not in normalized or "/windows/serviceprofiles/" in normalized:
-        return False
-    return normalized.endswith("/ntuser.dat") or normalized.endswith("/appdata/local/microsoft/windows/usrclass.dat")
+    return is_user_hive_path(value)
 
 
 def _profile_user_from_hive_path(value: str) -> str | None:
-    inferred = extract_user_from_path(value)
-    if inferred and is_valid_username(inferred):
-        return inferred
-    match = _USER_HIVE_RE.search(value)
-    candidate = match.group(3) if match else None
-    return candidate if candidate and is_valid_username(candidate) else None
+    return profile_user_from_hive_path(value)
+
+
+def _is_hive_file(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) == b"regf"
+    except OSError:
+        return False
 
 
 def _source_candidates_from_metadata(metadata: dict) -> list[str]:
@@ -153,6 +152,8 @@ def find_user_activity_hives(case_id: str, evidence_id: str, metadata: dict) -> 
     root = build_evidence_root(case_id, evidence_id)
     search_roots = [evidence_staging_dir(case_id, evidence_id), root / "extracted", root / "original_folder", root / "original"]
     found: dict[str, dict] = {}
+    # Hives already unpacked, by their path inside the evidence: the archive's copy of one is the same hive.
+    on_disk: set[str] = set()
     for source_path in _source_candidates_from_metadata(metadata):
         key = source_path.replace("\\", "/")
         found[key] = {"source_path": source_path, "path": None, "profile_user": _profile_user_from_hive_path(source_path), "from_archive": False}
@@ -164,6 +165,7 @@ def find_user_activity_hives(case_id: str, evidence_id: str, metadata: dict) -> 
             candidate = base / relative
             if candidate.is_file():
                 found[key].update({"path": candidate, "from_archive": False})
+                on_disk.add(str(relative).replace("\\", "/").lower())
                 break
     for base in search_roots:
         if not base.exists():
@@ -171,12 +173,19 @@ def find_user_activity_hives(case_id: str, evidence_id: str, metadata: dict) -> 
         for candidate in base.rglob("*"):
             if not candidate.is_file() or not _is_user_activity_hive_path(str(candidate)):
                 continue
+            relative_key = str(candidate.relative_to(base)).replace("\\", "/").lower()
+            if relative_key in on_disk:
+                continue
+            # Outside a profile folder only the name says it is a user hive: check the signature too.
+            if is_loose_user_hive_path(relative_key) and not _is_hive_file(candidate):
+                continue
             try:
                 source_path = str(candidate.relative_to(root))
             except ValueError:
                 source_path = str(candidate)
             key = source_path.replace("\\", "/")
             found[key] = {"source_path": source_path, "path": candidate, "profile_user": _profile_user_from_hive_path(source_path), "from_archive": False}
+            on_disk.add(relative_key)
     archive_dir = root / "original"
     archives = sorted(path for path in archive_dir.glob("*") if path.is_file() and path.suffix.lower() in {".7z", ".zip"})
     archive_entries: list[str] = []
@@ -184,6 +193,8 @@ def find_user_activity_hives(case_id: str, evidence_id: str, metadata: dict) -> 
         archive_entries.extend(_archive_paths(archive))
     for source_path in archive_entries:
         if not _is_user_activity_hive_path(source_path):
+            continue
+        if source_path.replace("\\", "/").lower() in on_disk:
             continue
         key = source_path.replace("\\", "/")
         found.setdefault(key, {"source_path": source_path, "path": None, "profile_user": _profile_user_from_hive_path(source_path), "from_archive": True})
@@ -322,7 +333,7 @@ def iter_recmd_user_activity_batches(
             hives_failed += 1
             errors.append({"source_path": source_path, "error": "hive_not_available"})
             continue
-        profile_user = str(hive.get("profile_user") or "") or None
+        profile_user = str(hive.get("profile_user") or "") or profile_user_for_hive(source_path, Path(hive_path))
         csv_name = f"{hashlib.sha1(source_path.encode('utf-8', 'ignore')).hexdigest()[:16]}_recmd_user_activity.csv"
         csv_path = output_root / csv_name
         if not csv_path.is_file():

@@ -44,14 +44,11 @@ def usn_journal_candidates(metadata: dict[str, Any]) -> list[str]:
 
 
 def user_hive_candidates(metadata: dict[str, Any]) -> list[str]:
-    """Per-profile NTUSER.DAT / UsrClass.dat paths (same rule as the RECmd and SBECmd backends)."""
-    return [
-        path
-        for path in _discovered_source_paths(metadata)
-        if "/users/" in path
-        and "/windows/serviceprofiles/" not in path
-        and (path.endswith("/ntuser.dat") or path.endswith("/appdata/local/microsoft/windows/usrclass.dat"))
-    ]
+    """Per-user NTUSER.DAT / UsrClass.dat paths, in a profile folder or exported on their own
+    (same rule as the RECmd and SBECmd backends)."""
+    from app.ingest.user_hives import is_user_hive_path
+
+    return [path for path in _discovered_source_paths(metadata) if is_user_hive_path(path)]
 
 
 _WINDOWS_SYSTEM_HIVE_SUFFIXES = ("windows/system32/config/system", "windows/system32/config/software")
