@@ -36,6 +36,24 @@ RECmd allows parsing Registry hives and plugins to CSV. In this app it is curren
 - `SECURITY`
 - `Amcache.hve` if exported in compatible CSV form
 
+## Transaction logs
+
+Windows writes a hive's changes to its transaction logs (`<hive>.LOG1`, `<hive>.LOG2`) first and
+into the hive later, so a hive copied from a running system is often *dirty*: the two sequence
+numbers of its header differ, and its latest keys and values are only in the logs. When the logs
+were collected beside the hive (same folder, any case), Kairon applies them before reading it, with
+[regipy](https://github.com/mkorman90/regipy) (MIT; old-format dirty vectors and the newer `HvLE`
+entries), into a recovered copy; the evidence's own files are not changed. This covers the native
+parsers (`SYSTEM`: host facts, ShimCache, services; `SAM`; `SOFTWARE` profiles; `Amcache.hve`) and
+the registry persistence summary. RECmd, SBECmd and PyrsistenceSniper apply the logs themselves.
+
+Each artifact's parser metadata says what was done (`hive_recovery.transaction_logs`: `clean`,
+`applied` with the number of pages, `dirty_without_logs`, or `replay_failed`, which also adds a
+warning and reads the hive as written). A dirty hive collected without its logs is read as written.
+
+On the dfir-lab training samples, `SYSTEM` (221 pages from its logs) gives 700 services instead of
+679, and `Amcache.hve` (30 pages) 554 entries instead of 553; ShimCache stays at 183 entries.
+
 ## Subtypes supported today
 
 | Subtype | What it provides |

@@ -44,6 +44,7 @@ import time
 from app.ingest.raw_parsers.audit import build_raw_parser_audit
 from app.ingest.raw_parsers.base import BaseRawParser
 from app.ingest.raw_parsers.models import RawParserResult
+from app.ingest.raw_parsers.hive_recovery import note_hive_recovery, recovered_hive
 from app.ingest.velociraptor.path_utils import normalize_velociraptor_path
 from app.ingest.linux.os_info import FACT_ARCHITECTURE, FACT_DISTRIBUTION, FACT_DISTRIBUTION_VERSION, FACT_HOSTNAME
 from app.ingest.linux.timezone import FACT_TYPE_TIMEZONE
@@ -239,7 +240,8 @@ class WindowsSystemHiveIdentityRawParser(BaseRawParser):
 
         try:
             registry_module = _load_registry_module()
-            hive = registry_module.Registry(str(path))
+            hive_file, hive_recovery = recovered_hive(path)
+            hive = registry_module.Registry(str(hive_file))
         except Exception as exc:  # noqa: BLE001
             return RawParserResult(
                 parser_name=self.parser_name,
@@ -354,5 +356,6 @@ class WindowsSystemHiveIdentityRawParser(BaseRawParser):
                 "parse_duration_ms": int((time.perf_counter() - start) * 1000),
             },
         )
+        note_hive_recovery(result, hive_recovery)
         result.metadata["audit"] = build_raw_parser_audit(result)
         return result
