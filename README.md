@@ -40,13 +40,14 @@ Kairon DFIR is intended for trusted labs and controlled, self-hosted deployments
 
 - Guided evidence intake (upload, disk image, folder, or existing path) with a preflight pipeline preview before anything runs. See [docs/evidence/unified-evidence-ingestion.md](docs/evidence/unified-evidence-ingestion.md).
 - Read-only disk image ingestion: RAW, EWF, VMDK, VHD/VHDX, QCOW/QCOW2, VDI. See [docs/evidence/disk-image-ingestion.md](docs/evidence/disk-image-ingestion.md).
-- A growing set of normalized Windows and Linux artifacts feeding Search, Timeline, detections, findings, and reports. See [docs/artifacts/parser-coverage.md](docs/artifacts/parser-coverage.md) for exact status per family.
-- Per-host Host Facts (Linux identity/OS attributes today) and a cross-platform Local Accounts inventory (Linux passwd/shadow/group; Windows SAM accounts corroborated by ProfileList). See [docs/evidence/host-information.md](docs/evidence/host-information.md).
-- Case-scoped Search, Timeline, Command History, Execution Story, Incident Timeline, Findings, and Markdown Reports. Search is one page for every artifact type, disk and memory: category cards, an artifact type list with that type's own columns, predefined searches per platform and server-side sorting. See [docs/search-and-investigation/search.md](docs/search-and-investigation/search.md).
+- A growing set of normalized Windows, Linux and macOS (UAC) artifacts feeding Search, Timeline, detections, findings, and reports. See [docs/artifacts/parser-coverage.md](docs/artifacts/parser-coverage.md) for exact status per family.
+- Per-host Host Facts (host name, OS, kernel, architecture, time zone, from Linux, Windows, macOS, UAC and memory evidence) and a cross-platform Local Accounts inventory (Linux passwd/shadow/group, Windows SAM accounts corroborated by ProfileList, macOS dslocal). See [docs/evidence/host-information.md](docs/evidence/host-information.md).
+- Case-scoped Search, Timeline, Command History, Execution Story, Incident Timeline, Findings, and reports in Markdown and PDF. Search is one page for every artifact type, disk and memory: category cards, an artifact type list with that type's own columns, predefined searches per platform and server-side sorting. See [docs/search-and-investigation/search.md](docs/search-and-investigation/search.md).
 - Host identity checks: evidence that names a different machine than the host it was filed under, or two hosts that look like one machine, raise a notice to merge, alias or keep apart. See [docs/evidence/host-information.md](docs/evidence/host-information.md).
 - Windows crash and hang reports (`Report.wer` and the Application log's WER records) as execution evidence, and email from EML/MBOX files and Windows Mail's `store.vol`. See [docs/artifacts/wer.md](docs/artifacts/wer.md) and [docs/artifacts/email.md](docs/artifacts/email.md).
 - Update check and instance settings in the web UI, with an optional host agent for *Update now*. See [docs/operations/updates-and-settings.md](docs/operations/updates-and-settings.md).
-- Sigma and YARA detections, analyst-triggered rather than an always-on background scan. See [docs/rules/rules_sigma_yara.md](docs/rules/rules_sigma_yara.md).
+- Persistence checks with [PyrsistenceSniper](https://github.com/Hexastrike/PyrsistenceSniper) (125 Windows and 41 Linux checks) over each system folder of an evidence, shown in Startup & Persistence. See [docs/artifacts/persistence_checks.md](docs/artifacts/persistence_checks.md).
+- Sigma and YARA detections, analyst-triggered rather than an always-on background scan, plus built-in detections created at the end of each ingest. See [docs/rules/rules_sigma_yara.md](docs/rules/rules_sigma_yara.md).
 - An optional AI assistant, scoped to the open case, that answers questions with read-only lookups over the same data the analyst can open; it is off until an administrator configures a model provider. See [docs/operations/ai-assistant.md](docs/operations/ai-assistant.md).
 - An optional MCP server so any MCP-compatible client (an IDE, a desktop assistant...) can look at a case read-only with the same tools as the AI assistant. See [docs/operations/mcp-server.md](docs/operations/mcp-server.md).
 - A Memory Analysis capability for authorized RAM evidence, with its own worker, run tables and memory index; what it finds reaches the case Timeline (Volatility's dated events and MemProcFS's timelines), Search, Command History and Persistence (MemProcFS's scheduled tasks and services); findings can be created from Find Evil, process, network and suspicious-memory rows, and the report has a Memory Analysis section; Sigma and built-in detections run on the event log records and Amcache entries MemProcFS recovers; the rest of the memory results do not reach Detections or SIEM export. Actual Volatility/MemProcFS analysis execution is opt-in per deployment. See [docs/memory/memory_analysis.md](docs/memory/memory_analysis.md).
@@ -73,10 +74,13 @@ coverage and known gaps.
 Kairon reads macOS from UAC collections (`uac -p full` or `-p ir_triage`), and
 from them only a fixed list of artifacts: LaunchAgents and LaunchDaemons,
 quarantine events, KnowledgeC, TCC permissions, local accounts and groups,
-install.log, shell histories and the other Unix files macOS shares with Linux,
-browser history including Safari, and UAC's live-response output (processes,
-connections, logins, packages; also parsed for Linux UAC collections). Unified
-Logs, FSEvents and APFS disk images are not supported. See
+recent items, install.log, wifi.log and launchd.log, the Unified Logs (the
+subsystems of forensic value by default), shell histories and the other Unix
+files macOS shares with Linux, browser history including Safari, and UAC's
+live-response output (processes, connections, logins, packages; also parsed for
+Linux UAC collections). FSEvents and the UAC bodyfile are too large to index:
+they are searched on demand, and hunted for infostealer staging at ingest. ASL,
+Biome and APFS disk images are not supported. See
 [docs/macos/macos-support.md](docs/macos/macos-support.md).
 
 ## Architecture

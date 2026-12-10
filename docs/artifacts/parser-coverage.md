@@ -1,6 +1,6 @@
 # Parser Coverage Matrix
 
-Kairon supports a growing set of Windows, Linux, and memory artifacts. This page describes exact parser coverage. It is not a promise of complete forensic coverage. This is the canonical reference for parser/artifact status — other documents should link here rather than maintaining their own copy.
+Kairon supports a growing set of Windows, Linux, macOS (UAC collections) and memory artifacts. This page describes exact parser coverage. It is not a promise of complete forensic coverage. This is the canonical reference for parser/artifact status — other documents should link here rather than maintaining their own copy.
 
 The structured source of truth is [`docs/data/parser-coverage.json`](../data/parser-coverage.json). Evidence upload also records platform selection; see [Evidence Platform Selection](../evidence/evidence-platforms.md).
 
@@ -20,14 +20,14 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 | Family | Status | Input formats | Source tools | Main views | Key limitations |
 | --- | --- | --- | --- | --- | --- |
 | Windows Event Logs / EVTX | stable | EVTX, CSV, JSON, JSONL | EvtxECmd, Velociraptor, KAPE | Search, Timeline, Detections, Command History, Process Graph | Field richness depends on event payload and audit policy. |
-| $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Search, Timeline | Full indexing is explicit because volume can be high. |
+| $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Search, Timeline, Detections | Full indexing is explicit because volume can be high. A copy without the `$` (`MFT`, `MFT.bin`) is recognised by its `FILE` signature. `SI<FN` (possible timestomping) raises a detection; it is a lead, not proof. |
 | USN Journal | stable | raw `$J`, CSV, JSON, JSONL | MFTECmd (raw `$J` on the Linux worker), MFTECmd parsed output | Search, Timeline, Detections | Raw `$J` is read by the USN Journal indexing step; without the volume's `$MFT` records have no folder. Only what the journal has not overwritten. |
-| Prefetch | stable | PF, CSV | native raw parser, PECmd CSV | Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
+| Prefetch | stable | PF, CSV | native raw parser, PECmd CSV, other prefetch CSVs (`Executable`, `RunCount`) | Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
 | Registry / RECmd | partial | CSV, raw hives | RECmd, KAPE, Velociraptor | Search, Timeline | Not every registry key has a semantic parser. |
-| Windows Error Reporting | beta | Report.wer, EVTX 1000/1001/1002 | native raw parser, EVTX normalizers | Search, Timeline | Crash dumps are kept, not analysed; localized signature names are read by position for known report types only. |
+| Windows Error Reporting | experimental | Report.wer, EVTX 1000/1001/1002 | native raw parser, EVTX normalizers | Search, Timeline | Crash dumps are kept, not analysed; localized signature names are read by position for known report types only. |
 | LNK | stable | LNK, CSV | native raw parser, LECmd | Search, Timeline | LNK interaction is not guaranteed execution. |
 | Jump Lists | stable | automaticDestinations, customDestinations, CSV | native raw parser, JLECmd | Search, Timeline | Recent-item activity is not direct execution proof. |
-| Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Search, Timeline | Inventory/presence context, not proof of execution. |
+| Amcache | stable | Amcache.hve, CSV | native raw parser, AmcacheParser | Search, Timeline | Inventory/presence context, not proof of execution. SHA-1 comes from `FileId`/`DriverId`. |
 | Shimcache / AppCompat | stable | CSV, registry-derived rows | AppCompatCacheParser, ShimCacheParser | Search, Timeline | Execution semantics are cautious and OS-dependent. |
 | Scheduled Tasks | stable | XML, CSV, JSON, JSONL | Task Scheduler XML, KAPE, Velociraptor | Search, Timeline, Detections | Presence requires context. |
 | Services | stable | CSV, registry-derived rows | Velociraptor, RECmd, KAPE | Search, Timeline, Detections | Not every service is malicious. |
@@ -41,12 +41,13 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 | Network / DNS / WLAN | partial | CSV, JSON, JSONL, TXT, XML, hosts file | Velociraptor, netsh, ipconfig | Search, Timeline | Many outputs are configuration/context, not events. |
 | Cloud Sync | partial | CSV, JSON, JSONL, LOG, TXT, INI | KAPE, Velociraptor, manual collections | Search, Timeline | Does not prove exfiltration by itself. |
 | WMI | partial | CSV, JSON, JSONL, EVTX, registry rows | Autoruns, Velociraptor, KAPE | Search, Timeline, Detections | Raw WMI repository parsing is incomplete. |
-| Persistence checks | supported | Windows and Linux system folders (collections, disk images) | PyrsistenceSniper (MIT) in its own environment on the worker | Persistence, Search, Timeline | 166 checks; verified signer, hash and change time per finding. See [Persistence checks](persistence_checks.md). |
-| Shellbags | supported | raw hive, CSV | SBECmd (raw `NTUSER.DAT`/`UsrClass.dat` on the Linux worker) and SBECmd output | Search, Timeline | Shell namespace paths mapped to drive and UNC paths. |
-| SRUM | supported | raw `SRUDB.dat`, CSV, JSON, JSONL | native ESE reader (dissect.esedb) and SrumECmd output | Search, Timeline | SrumECmd itself cannot run on Linux; the native reader writes SrumECmd's columns. |
+| Persistence checks | experimental | Windows and Linux system folders (collections, disk images) | PyrsistenceSniper (MIT) in its own environment on the worker | Persistence, Search, Timeline | 166 checks; verified signer, hash and change time per finding. See [Persistence checks](persistence_checks.md). |
+| Shellbags | stable | raw hive, CSV | SBECmd (raw `NTUSER.DAT`/`UsrClass.dat` on the Linux worker) and SBECmd output | Search, Timeline | Shell namespace paths mapped to drive and UNC paths; namespace-only items (known folders, GUID folders) keep their shell path. |
+| SRUM | stable | raw `SRUDB.dat`, CSV, JSON, JSONL | native ESE reader (dissect.esedb) and SrumECmd output | Search, Timeline | SrumECmd itself cannot run on Linux; the native reader writes SrumECmd's columns. Wi-Fi profile names are not resolved and pending ESE log records are not replayed. |
 | Email | experimental | EML, MBOX, Windows Mail store.vol, PST/OST and HxStore.hxd inventory | manual collections, KAPE, Velociraptor | Search | PST/OST and the Windows Mail Hx store (HxStore.hxd) are listed, not parsed. Windows Mail store.vol messages not yet seen on a real store with mail. |
 | Windows UI local DBs | partial | CSV, raw `wpndatabase.db` (notifications), raw DB inventory | manual collections, KAPE, Velociraptor | Search, Timeline | `wpndatabase.db` is parsed with its WAL ([windows_notifications.md](windows_notifications.md)); other raw DBs (ActivitiesCache, Windows.edb...) are preserved but not parsed. |
-| Memory | experimental | RAW, DMP, VMEM, LIME, AFF4 | Volatility 3 optional external backend | Memory views, Process Graph, Timeline, Search, Command History, Persistence | Not in Detections or Reports. See Memory Analysis Backends below. |
+| Memory | stable | RAW, DMP, VMEM, LIME, AFF4 | MemProcFS (Windows default) and Volatility 3, in the optional memory-worker image | Memory views, Process Graph, Timeline, Search, Command History, Persistence, Findings, Reports | Detections and SIEM export do not read the memory index (processes, Find Evil, network); event log records and Amcache entries MemProcFS recovers do get Sigma and built-in detections. Linux images need a symbol file for the exact kernel. See Memory Analysis Backends below. |
+| macOS (UAC collections) | experimental | UAC `full` / `ir_triage` archives (also run by Velociraptor): plists, SQLite, logs, tracev3, `.fseventsd`, bodyfile | UAC | Search, Timeline, macOS workbench, File Changes (FSEvents), File Listing (bodyfile) | Closed list of artifacts; FSEvents and the bodyfile are searched on demand, not indexed; Unified Logs filtered to forensic subsystems by default; no ASL, Biome or APFS images. Validated on one real collection. See [macOS Support](../macos/macos-support.md). |
 | PCAP / network captures | experimental | PCAP, PCAPNG, Zeek-style outputs | manual collections, Zeek outputs | Search | Not complete PCAP forensic coverage. |
 | Sigma/YARA rule files | stable | YAML, YML, YAR, YARA | manual rule upload | Detections, Rules | Rule files are detection content, not evidence artifacts. |
 
@@ -109,22 +110,22 @@ Kairon documents compatible outputs, but does not redistribute third-party colle
 | Hayabusa | Detection-style output may be recognized as EVTX/detection context when exported to compatible structured rows. It is not a replacement for raw EVTX parsing. |
 | Chainsaw | Not documented as a stable parser family. Compatible outputs may be searchable if exported as generic CSV/JSON with recognizable fields, but no first-class support is claimed. |
 | SIFT | Kairon does not integrate SIFT as a collector. Files exported from SIFT workflows may be ingested if they match supported formats. |
-| Manual ZIP collections | Supported when files match recognized filenames, extensions or headers. Unsupported files are preserved/detected but may not generate artifacts. |
+| Manual ZIP collections | Supported when files match recognized filenames, extensions or headers: loose Prefetch, LNK, Jump Lists, `Amcache.hve` and `SYSTEM`/`SAM`/`SOFTWARE` hives are read without a Windows tree (see [Loose Windows artifacts in a ZIP](../evidence/ingestion.md#loose-windows-artifacts-in-a-zip)). Unsupported files are preserved/detected but may not generate artifacts. |
 
 ## Memory Analysis Backends
 
-These backends are external, optional, not bundled, and not installed by Kairon. Do not add memory dumps, third-party memory-forensics outputs, symbol packs, malware samples, credentials, Volatility plugins, or MemProcFS binaries to the repository; the optional memory-worker image downloads pinned releases at build time.
+These backends are not in the repository: the optional `memory-worker` image installs pinned releases at build time. Do not add memory dumps, third-party memory-forensics outputs, symbol packs, malware samples, credentials, Volatility plugins, or MemProcFS binaries to the repository; the optional memory-worker image downloads pinned releases at build time.
 
 | Backend | Distribution | Readiness detection | Evidence execution |
 | --- | --- | --- | --- |
-| Volatility 3 | external optional tool, not bundled | supported through configured executable detection and harmless help/version check | metadata and process profiles supported conditionally for a fixed set of read-only plugins (see [Memory Analysis](../memory/memory_analysis.md) for the current list) |
-| MemProcFS | installed in the optional `memory-worker` image (pinned release, SHA-256 checked), not in the repository | library present in the worker | FindEvil (`find_evil` profile, Windows 10+ 64-bit) |
+| Volatility 3 | installed from PyPI (pinned version) in the optional `memory-worker` image | executable detection and a harmless help/version check | Linux images (with a symbol file for the exact kernel), and Windows analyses on request (**With Volatility**, code-injection regions and file objects); a fixed set of read-only plugins (see [Memory Analysis](../memory/memory_analysis.md)) |
+| MemProcFS | installed in the optional `memory-worker` image (pinned release, SHA-256 checked) | library present in the worker | default engine for Windows images: one forensic scan per image, reused by every analysis (system info, processes, network, DLLs, handles, modules and drivers, console, registry, timelines, Find Evil) |
 
 Readiness detection does not supply a memory-image path, run plugins, mount devices, create artifacts, create MemoryScanRun rows, or write OpenSearch documents.
 
-Volatility 3 execution is disabled by default and controlled by administrator configuration. Kairon builds a fixed `shell=False` argv from named profiles and never accepts plugin names or command arguments from API/UI requests. It writes normalized metadata, memory process, and memory process edge documents only to the isolated `dfir-memory-{case_id}` index.
+Memory analysis execution (Volatility 3 and MemProcFS) is disabled by default and controlled by administrator configuration. Kairon builds a fixed `shell=False` argv from named profiles and never accepts plugin names or command arguments from API/UI requests. Analysis results go to the isolated `dfir-memory-{case_id}` index; dated events (Volatility's timeline, MemProcFS's timelines) and the event logs and Amcache MemProcFS recovers are indexed as events of the memory evidence in the case events index, so Timeline, Search and detections read them.
 
-An optional `memory-worker` Compose profile can be built by the operator to install pinned Volatility 3 from official PyPI inside an isolated worker image. Kairon does not commit or publish Volatility source, wheels, binaries, symbol packs, plugins, or prebuilt memory-worker images.
+The optional `memory-worker` Compose profile builds an isolated worker image with pinned Volatility 3 (from official PyPI) and MemProcFS. Kairon does not commit or publish Volatility source, wheels, binaries, symbol packs, plugins, or prebuilt memory-worker images.
 
 ## Advanced Backend Search Behavior
 
@@ -154,8 +155,6 @@ When interpreting Processing Queue results:
 
 ## Not Supported Yet
 
-- macOS: only UAC collections, and only the artifacts listed in [macOS Support](../macos/macos-support.md) (no Unified Logs, FSEvents, ASL, Biome or APFS disk images).
-- Virtual Disk Upload is not implemented.
-- Raw SRUDB.dat parsing is not stable in the current Linux deployment.
+- macOS: only UAC collections, and only the artifacts listed in [macOS Support](../macos/macos-support.md); FSEvents and the bodyfile are searched on demand, not indexed; no ASL, Biome or APFS disk images.
 - Full PCAP forensics is not claimed.
 - Browser credential/cookie stores are intentionally not parsed.

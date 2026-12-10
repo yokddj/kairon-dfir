@@ -58,12 +58,16 @@ def test_real_expected_families_are_present_with_honest_statuses():
     by_family = {item["family"]: item for item in _coverage()}
 
     assert by_family["evtx"]["status"] == "stable"
-    assert by_family["memory"]["status"] == "experimental"
-    assert by_family["macos_triage"]["status"] == "unsupported"
+    # Memory is Stable since 2026-10-25 (docs/roadmap.md); macOS reads UAC collections, experimentally.
+    assert by_family["memory"]["status"] == "stable"
+    assert by_family["macos_triage"]["status"] == "experimental"
     for family in ("linux_journal", "linux_database", "linux_vpn", "linux_container", "linux_k8s_audit"):
         assert by_family[family]["status"] == "partial"
-    assert by_family["srum"]["status"] == "partial"
-    assert "Raw SRUDB.dat" in " ".join(by_family["srum"]["limitations"])
+    # Raw SRUDB.dat is read natively (dissect.esedb), but its known gaps stay listed.
+    assert by_family["srum"]["status"] == "stable"
+    assert "SSID" in " ".join(by_family["srum"]["limitations"])
+    # Detections do not read the memory index; saying otherwise would overclaim.
+    assert "do not read the memory index" in " ".join(by_family["memory"]["limitations"])
 
 
 def test_documentation_references_structured_source_and_collectors():

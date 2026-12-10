@@ -24,6 +24,7 @@ Expected, standard capabilities of a serious DFIR platform. Installed by default
 
 - Completed: core Windows parsers, MFT/Filesystem Timeline, Registry Persistence/Autoruns, Process Tree/Execution Graph, Email Artifacts v1, User Activity Registry Artifacts v1, NTFS Deep Artifacts v1, Windows UI/Local DB Artifacts v1, Defender.
 - Experimental (2026-11): Windows Error Reporting — `Report.wer` files parsed natively, and the Application log's crash, hang and WER records (1000/1002/1001) read for program, module and exception (`docs/artifacts/wer.md`). Windows Mail — the Unistore `store.vol` read (messages, recipients, attachments, folders) and the Hx `HxStore.hxd` listed but not parsed; message reading not yet seen on a store with mail (`docs/artifacts/email.md`).
+- Experimental (2026-12): persistence checks with PyrsistenceSniper over Windows and Linux system folders, checked on one Windows collection and one Linux disk image (`docs/artifacts/persistence_checks.md`).
 - Completed: disk image ingestion (RAW `.dd/.img/.raw`, EWF `.E01/.Ex01`, VMDK, VHD/VHDX, QCOW/QCOW2, VDI) with partition discovery, volume inspection, and OS detection, reusing the existing Windows/Linux pipelines. Confirmed by `docs/evidence/disk-image-ingestion.md` and the repository's `disk_images` module.
 
 ### Linux

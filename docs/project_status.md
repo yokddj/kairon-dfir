@@ -2,8 +2,8 @@
 
 ## Current status
 
-Kairon DFIR is a case-centric DFIR platform for Windows, Linux, disk-image and
-memory evidence, at version 1.2.0; work after it goes under `Unreleased` in the
+Kairon DFIR is a case-centric DFIR platform for Windows, Linux, macOS (UAC
+collections), disk-image and memory evidence, at version 1.2.0; work after it goes under `Unreleased` in the
 [CHANGELOG](https://github.com/yokddj/kairon-dfir/blob/main/CHANGELOG.md). It is a self-hosted beta for trusted labs.
 
 [roadmap.md](roadmap.md) is the source of truth for maturity; this page is a
@@ -33,6 +33,16 @@ per-parser status [artifacts/parser-coverage.md](artifacts/parser-coverage.md).
 - Sigma and YARA detections (analyst-triggered), built-in heuristics,
   correlation findings.
 - Event markings, findings, Incident Timeline, reports in Markdown and PDF.
+
+## Experimental
+
+- macOS, from UAC collections only and a closed list of artifacts (launchd,
+  quarantine, KnowledgeC, TCC, accounts, recent items, logs, Unified Logs,
+  browsers, shell histories, live response); FSEvents and the UAC bodyfile
+  searched on demand. See [macos/macos-support.md](macos/macos-support.md).
+- Persistence checks with PyrsistenceSniper on Windows and Linux system folders
+  ([artifacts/persistence_checks.md](artifacts/persistence_checks.md)).
+- Windows Error Reporting and Windows Mail `store.vol`.
 
 ## Optional
 

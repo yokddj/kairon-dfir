@@ -410,7 +410,7 @@ Linux artifacts appear in:
 - Write-capable disk-image mounting is not implemented.
 - Binary systemd journals are parsed (see below), but not verified: the journal's per-object checksums and sealing (FSS) are not checked, so a tampered journal is read as written.
 - SELinux policy database parsing is not implemented.
-- macOS collection parsing is not implemented.
+- macOS is covered separately, for UAC collections only: see [macOS Support](../macos/macos-support.md).
 - Executing uploaded scripts or binaries is never done.
 - Multi-line audit events are parsed per-line in v1.
 - Systemd timer expressions are not fully parsed.
