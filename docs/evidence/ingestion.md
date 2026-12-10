@@ -119,8 +119,11 @@ index the CSV only; the `.pf` files are now read too (196; the other one is all 
 hive gives 183 ShimCache entries where AppCompatCacheParser lists 266: 83 of the extra rows are
 packaged (UWP) apps, which the native parser leaves out, and one comes from the transaction log.
 
-Not read in such a ZIP: a raw `$J` USN journal (`UsnJrnl_J`), packet captures, and compressed single
-files (`SRUDB.dat.gz`).
+A raw `$J` USN journal (`UsnJrnl_J`, `$J`) is read after the ingest by the **USN Journal** step,
+with the `MFT` beside it for full paths; see
+[USN journal](../artifacts/filesystem_mft_usn.md#usn-journal).
+
+Not read in such a ZIP: packet captures and compressed single files (`SRUDB.dat.gz`).
 
 ## Parsers That Exist Today
 

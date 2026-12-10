@@ -40,10 +40,10 @@
   {
     "family": "usn",
     "display_name": "USN Journal",
-    "status": "partial",
-    "input_formats": ["CSV", "JSON", "JSONL"],
-    "recognized_filenames": ["*UsnJrnl*", "*USN*.csv"],
-    "source_tools": ["MFTECmd parsed output", "manual ZIP collections"],
+    "status": "stable",
+    "input_formats": ["raw $J", "CSV", "JSON", "JSONL"],
+    "recognized_filenames": ["$UsnJrnl:$J", "$J", "UsnJrnl_J", "*UsnJrnl*", "*USN*.csv"],
+    "source_tools": ["MFTECmd (raw $J)", "MFTECmd parsed output", "KAPE", "Velociraptor", "manual ZIP collections"],
     "evidence_types": ["parsed_folder", "csv", "json", "jsonl"],
     "normalized_fields": ["timestamp", "host", "file.path", "file.name", "event.action", "source_file"],
     "views": ["Search", "Timeline"],
@@ -51,10 +51,10 @@
     "timeline_supported": true,
     "host_aware": true,
     "multi_host_supported": true,
-    "limitations": ["No active raw UsnJrnl2Csv backend", "Raw $UsnJrnl is detected but should not be treated as stable parsed support", "Coverage depends on compatible parsed exports"],
+    "limitations": ["Raw $J is read by the USN Journal indexing step, not the core ingest", "Without the volume's $MFT records have no folder", "Only what the journal has not overwritten"],
     "test_coverage": "limited",
     "docs_url": "docs/artifacts/filesystem_mft_usn.md",
-    "notes": "Supported only when compatible parsed rows are available."
+    "notes": "MFTECmd reads the raw $J (with -m $MFT when collected); its CSV output is read on upload."
   },
   {
     "family": "prefetch",

@@ -36,6 +36,13 @@ def srum_source_candidates(metadata: dict[str, Any]) -> list[str]:
     return [path for path in _discovered_source_paths(metadata) if path.endswith("srudb.dat")]
 
 
+def usn_journal_candidates(metadata: dict[str, Any]) -> list[str]:
+    """Raw $UsnJrnl:$J streams discovery recorded (same names as the USN backend reads)."""
+    from app.ingest.raw_parsers.usn_backend import usn_journal_sources
+
+    return usn_journal_sources(_discovered_source_paths(metadata))
+
+
 def user_hive_candidates(metadata: dict[str, Any]) -> list[str]:
     """Per-profile NTUSER.DAT / UsrClass.dat paths (same rule as the RECmd and SBECmd backends)."""
     return [
@@ -110,6 +117,7 @@ def evidence_has_active_indexing(metadata: dict[str, Any] | None, ingest_status:
         ("user_activity", _status(metadata, "registry_user_activity_status")),
         ("defender", _status(metadata, "defender_evtx_status")),
         ("srum", _status(metadata, "srum_status")),
+        ("usn_journal", _status(metadata, "usn_journal_status")),
     ]
     current_plan = dict(metadata.get("indexing_plan_run") or {})
     if str(current_plan.get("status") or "").lower() in ACTIVE_STATUSES:
@@ -231,6 +239,19 @@ def build_indexing_plan(
                 endpoint="srum-index",
             )
         )
+    if usn_journal_candidates(metadata):
+        usn_status = _status(metadata, "usn_journal_status")
+        usn_count = int(metadata.get("usn_journal_records_indexed") or 0)
+        steps.append(
+            _step(
+                "usn_journal",
+                "USN Journal",
+                category="filesystem",
+                status="completed" if usn_count > 0 or usn_status == "no_data" else usn_status if usn_status in ACTIVE_STATUSES else "ready",
+                reason="MFTECmd over the raw $UsnJrnl:$J: file creation, deletion, rename and change records, with full paths when the $MFT was collected too.",
+                endpoint="usn-index",
+            )
+        )
     if user_hive_candidates(metadata):
         shellbags_status = _status(metadata, "shellbags_status")
         shellbags_count = int(metadata.get("shellbags_records_indexed") or 0)
@@ -272,7 +293,7 @@ def build_indexing_plan(
 
     if profile_name == "advanced_custom":
         for item in steps:
-            if item["id"] in {"mft_full", "user_activity", "defender", "srum", "shellbags", "persistence_checks"}:
+            if item["id"] in {"mft_full", "user_activity", "defender", "srum", "shellbags", "usn_journal", "persistence_checks"}:
                 item["status"] = "advanced_available" if item["status"] == "ready" else item["status"]
         excluded = [{"name": "Automatic execution", "reason": "Advanced custom exposes individual actions instead of running a bundle."}]
 
@@ -388,6 +409,7 @@ _FOLLOW_UP_SOURCES = {
     "user_activity": user_hive_candidates,
     "shellbags": user_hive_candidates,
     "srum": srum_source_candidates,
+    "usn_journal": usn_journal_candidates,
     "defender": _evtx_sources,
     "persistence_checks": persistence_check_sources,
 }

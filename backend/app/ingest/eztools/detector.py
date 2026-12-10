@@ -84,6 +84,9 @@ def detect_eztool_output(path: Path, headers: list[str] | None = None) -> dict |
         return {"tool": "evtxecmd", "artifact_type": "evtx", "confidence": "headers"}
     if {"reason", "usn"} & header_set and {"timestamp", "updatetimestamp", "filepath", "fullpath", "path"} & header_set:
         return {"tool": "mftecmd", "artifact_type": "usn", "confidence": "headers"}
+    # MFTECmd's $J output: it also has EntryNumber/SequenceNumber, so it must be told apart from $MFT output first.
+    if {"updatesequencenumber", "updatereasons"} <= header_set:
+        return {"tool": "mftecmd", "artifact_type": "usn", "confidence": "headers"}
     if {"entrynumber", "sequencenumber", "parententrynumber"} <= header_set:
         return {"tool": "mftecmd", "artifact_type": "mft", "confidence": "headers"}
     if (

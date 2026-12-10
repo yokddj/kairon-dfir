@@ -7,8 +7,8 @@ import { useNotifications } from "../../context/NotificationsContext";
 type Row = { id: string; label: string; state: string; detail?: string; link?: string; actions: Array<{ label: string; run: () => void; confirm?: string }> };
 
 /**
- * Sources indexed on demand (full MFT, registry persistence and user activity,
- * PyrsistenceSniper persistence checks). Rendered only for the ones the evidence holds.
+ * Sources indexed on demand (full MFT, the raw USN journal, registry persistence and
+ * user activity, PyrsistenceSniper persistence checks). Rendered only for the ones the evidence holds.
  */
 export default function OptionalIndexing({ caseId, evidenceId, locked }: { caseId?: string; evidenceId: string; locked: boolean }) {
   const queryClient = useQueryClient();
@@ -16,9 +16,11 @@ export default function OptionalIndexing({ caseId, evidenceId, locked }: { caseI
   const mftQuery = useQuery({ queryKey: ["evidence-mft-diagnostic", evidenceId], queryFn: () => api.getEvidenceMftDiagnostic(evidenceId), staleTime: 30_000 });
   const registryQuery = useQuery({ queryKey: ["evidence-registry-diagnostic", evidenceId], queryFn: () => api.getEvidenceRegistryDiagnostic(evidenceId), staleTime: 30_000 });
   const checksQuery = useQuery({ queryKey: ["evidence-persistence-checks", evidenceId], queryFn: () => api.getEvidencePersistenceChecks(evidenceId), staleTime: 30_000 });
+  const usnQuery = useQuery({ queryKey: ["evidence-usn-journal", evidenceId], queryFn: () => api.getEvidenceUsnJournal(evidenceId), staleTime: 30_000 });
 
   const queue = useMutation({
-    mutationFn: async (job: "mft_summary" | "mft_full" | "registry_persistence" | "user_activity" | "persistence_checks") => {
+    mutationFn: async (job: "mft_summary" | "mft_full" | "usn_journal" | "registry_persistence" | "user_activity" | "persistence_checks") => {
+      if (job === "usn_journal") return api.indexEvidenceUsnJournal(evidenceId, { force: true });
       if (job === "persistence_checks") return api.indexEvidencePersistenceChecks(evidenceId, { force: true });
       if (job === "mft_summary") return api.indexEvidenceMftSummary(evidenceId);
       if (job === "mft_full") return api.indexEvidenceMftFull(evidenceId, { force: true });
@@ -27,7 +29,7 @@ export default function OptionalIndexing({ caseId, evidenceId, locked }: { caseI
     },
     onSuccess: () => {
       notify({ title: "Indexing queued", description: "Progress shows at the top of this page.", tone: "success" });
-      for (const key of ["evidence", "evidence-runs", "evidence-search-summary", "evidence-mft-diagnostic", "evidence-registry-diagnostic", "evidence-persistence-checks"]) {
+      for (const key of ["evidence", "evidence-runs", "evidence-search-summary", "evidence-mft-diagnostic", "evidence-registry-diagnostic", "evidence-persistence-checks", "evidence-usn-journal"]) {
         void queryClient.invalidateQueries({ queryKey: [key, evidenceId] });
       }
     },
@@ -51,6 +53,28 @@ export default function OptionalIndexing({ caseId, evidenceId, locked }: { caseI
             { label: docs ? "Re-index full" : "Index full", run: () => queue.mutate("mft_full"), confirm: "Index the full MFT? It can add millions of records and take a while." },
           ]
         : [],
+    });
+  }
+  const usn = usnQuery.data;
+  if (usn?.source_present) {
+    const running = ["queued", "running"].includes(usn.status);
+    const ran = ["completed", "no_data"].includes(usn.status);
+    rows.push({
+      id: "usn_journal",
+      label: "USN journal ($J)",
+      state: running
+        ? "indexing…"
+        : usn.status === "failed"
+          ? `failed${usn.error ? `: ${usn.error}` : ""}`
+          : ran
+            ? `${usn.records_indexed.toLocaleString()} records`
+            : usn.tool_available
+              ? "not indexed"
+              : "needs MFTECmd",
+      // Without the volume's $MFT, MFTECmd cannot rebuild the folders a record sits in.
+      detail: ran && usn.records_indexed && usn.sources_total > usn.sources_with_mft ? "No $MFT beside the journal: records show the file name without its folder." : undefined,
+      link: ran && usn.records_indexed && caseId ? `/cases/${caseId}/search?evidence_id=${encodeURIComponent(evidenceId)}&artifact_type=usn` : undefined,
+      actions: usn.tool_available && !running ? [{ label: ran ? "Rebuild" : "Index", run: () => queue.mutate("usn_journal") }] : [],
     });
   }
   const registry = registryQuery.data;

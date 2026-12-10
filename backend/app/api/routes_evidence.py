@@ -135,7 +135,7 @@ from app.disk_images.service import detect_disk_image_format
 from app.services.reassignment import execute_host_reassignment, backfill_evidence_documents, invalidate_host_caches
 from app.services.reconciliation import capture_reprocess_baseline
 from app.ingest.raw_parsers.srumecmd_backend import detect_srum_backend
-from app.workers.tasks import _resolve_retry_profile, enqueue_core_ez_rebuild, enqueue_defender_evtx_index, enqueue_ingest, enqueue_mft_full_index, enqueue_mft_summary_index, enqueue_problematic_artifact_retry, enqueue_recmd_user_activity_index, enqueue_persistence_sniper_index, enqueue_registry_persistence_summary_index, enqueue_shellbags_index, enqueue_srum_index
+from app.workers.tasks import _resolve_retry_profile, enqueue_core_ez_rebuild, enqueue_defender_evtx_index, enqueue_ingest, enqueue_mft_full_index, enqueue_mft_summary_index, enqueue_problematic_artifact_retry, enqueue_recmd_user_activity_index, enqueue_persistence_sniper_index, enqueue_registry_persistence_summary_index, enqueue_shellbags_index, enqueue_srum_index, enqueue_usn_index
 
 
 router = APIRouter(tags=["evidences"])
@@ -4457,6 +4457,14 @@ def _enqueue_indexing_plan_steps(item: Evidence, steps: list[dict[str, Any]], *,
                 depends_on=previous_job,
                 job_timeout=timeout,
             )
+        elif endpoint == "usn-index":
+            job = ingest_queue.enqueue(
+                "app.workers.tasks.index_usn_for_evidence",
+                item.id,
+                force,
+                depends_on=previous_job,
+                job_timeout=timeout,
+            )
         elif endpoint == "persistence-checks-index":
             job = ingest_queue.enqueue(
                 "app.workers.tasks.index_persistence_sniper_for_evidence",
@@ -4974,6 +4982,53 @@ def index_evidence_shellbags(evidence_id: str, payload: SrumIndexRequest | None 
     flag_modified(item, "metadata_json")
     db.commit()
     return {"accepted": True, "run_id": run_id, "evidence_id": item.id, "status": "queued", "backend": "sbecmd_csv", "mode": "shellbags"}
+
+
+@router.get("/api/evidences/{evidence_id}/usn-journal")
+def evidence_usn_journal_status(evidence_id: str, db: Session = Depends(get_db)) -> dict:
+    """What the USN journal row of the evidence page shows: whether the evidence has a raw $J and the last run."""
+    from app.ingest.raw_parsers.mftecmd_backend import detect_mftecmd_backend
+    from app.services.indexing_profiles import usn_journal_candidates
+
+    item = db.get(Evidence, evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence not found")
+    metadata = dict(item.metadata_json or {})
+    run = dict(metadata.get("usn_journal") or {})
+    status = str(metadata.get("usn_journal_status") or "")
+    return {
+        "evidence_id": item.id,
+        "source_present": bool(usn_journal_candidates(metadata)) or bool(status),
+        "tool_available": bool(detect_mftecmd_backend().get("available")),
+        "status": status or "not_run",
+        "records_indexed": int(metadata.get("usn_journal_records_indexed") or 0),
+        "sources_total": int(run.get("sources_total") or 0),
+        "sources_with_mft": int(run.get("sources_with_mft") or 0),
+        "finished_at": run.get("finished_at"),
+        "warnings": [str(item) for item in run.get("warnings") or []],
+        "error": run.get("error") if status == "failed" else None,
+    }
+
+
+@router.post("/api/evidences/{evidence_id}/usn-index")
+def index_evidence_usn(evidence_id: str, payload: SrumIndexRequest | None = None, db: Session = Depends(get_db)) -> dict:
+    from app.ingest.raw_parsers.usn_backend import USN_BACKEND_CSV
+
+    item = db.get(Evidence, evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence not found")
+    force = bool(payload.force if payload else False)
+    run_id = enqueue_usn_index(item.id, force=force)
+    metadata = dict(item.metadata_json or {})
+    runs = list(metadata.get("usn_journal_runs") or [])
+    runs.append({"run_id": run_id, "status": "queued", "backend": USN_BACKEND_CSV, "mode": "usn_journal", "force": force, "queued_at": _utcnow_iso()})
+    metadata["usn_journal_runs"] = runs[-10:]
+    metadata["usn_journal"] = runs[-1]
+    metadata["usn_journal_status"] = "queued"
+    item.metadata_json = metadata
+    flag_modified(item, "metadata_json")
+    db.commit()
+    return {"accepted": True, "run_id": run_id, "evidence_id": item.id, "status": "queued", "backend": USN_BACKEND_CSV, "mode": "usn_journal"}
 
 
 @router.get("/api/evidences/{evidence_id}/persistence-checks")

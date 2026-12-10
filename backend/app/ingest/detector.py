@@ -440,7 +440,7 @@ def classify_artifact(path: Path, headers: list[str] | None = None) -> dict:
             "parser": "not_implemented",
             "reason": "Detected EZ Tools console log; preserved but not indexed as forensic event content.",
         }
-    if "reason" in header_set and "usn" in header_set and "filereference" in header_set:
+    if ("reason" in header_set and "usn" in header_set and "filereference" in header_set) or {"updatesequencenumber", "updatereasons"} <= header_set:
         parser = (
             "usn_jsonl" if path.suffix.lower() == ".jsonl"
             else "usn_json" if path.suffix.lower() == ".json"

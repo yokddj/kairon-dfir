@@ -337,8 +337,8 @@ def test_reprocess_resets_every_follow_up_step() -> None:
     from app.services.indexing_profiles import automatic_follow_up_steps
     from app.workers.tasks import _ON_DEMAND_INDEXING_METADATA_RESET
 
-    metadata = _collection_metadata(["C/Users/alice/NTUSER.DAT", "C/Windows/System32/sru/SRUDB.dat", "C/Windows/System32/winevt/Logs/Security.evtx"], ingest_mode="full_forensic")
-    metadata.update({"registry_user_activity_records_indexed": 5, "srum_records_indexed": 5, "shellbags_records_indexed": 5, "defender_evtx_docs_indexed": 5})
+    metadata = _collection_metadata(["C/Users/alice/NTUSER.DAT", "C/Windows/System32/sru/SRUDB.dat", "C/Windows/System32/winevt/Logs/Security.evtx", "C/$Extend/$UsnJrnl:$J"], ingest_mode="full_forensic")
+    metadata.update({"registry_user_activity_records_indexed": 5, "srum_records_indexed": 5, "shellbags_records_indexed": 5, "defender_evtx_docs_indexed": 5, "usn_journal_records_indexed": 5, "usn_journal_status": "completed"})
     assert automatic_follow_up_steps(metadata) == []
     metadata.update(_ON_DEMAND_INDEXING_METADATA_RESET)
-    assert sorted(step["id"] for step in automatic_follow_up_steps(metadata)) == ["defender", "shellbags", "srum", "user_activity"]
+    assert sorted(step["id"] for step in automatic_follow_up_steps(metadata)) == ["defender", "shellbags", "srum", "user_activity", "usn_journal"]
