@@ -11,7 +11,41 @@
 - Search over MFT: stable.
 - MFT / Filesystem view in Search: stable.
 - Timeline: opt-in for MFT/filesystem to avoid flooding.
-- USN Journal raw parsing: not stable in this deployment; no active UsnJrnl2Csv backend.
+- USN Journal: MFTECmd output (CSV/JSON) is read on upload; a raw `$UsnJrnl:$J` is read with MFTECmd by the **USN Journal** step of recommended indexing. See [USN journal](#usn-journal).
+
+## USN journal
+
+The USN journal (`$Extend\$UsnJrnl`, records in its `$J` stream) lists the changes made to each
+file of the volume, with the time of each: creation, deletion, rename (old and new name), data
+written and attributes changed. It keeps them after the file itself is gone, until the journal
+wraps (a client's is usually 32 MB, a few hundred thousand records).
+
+Kairon reads it from:
+
+- **MFTECmd output** of the journal (`MFTECmd -f $J --csv`), uploaded as CSV or JSON. MFTECmd's
+  current columns (`UpdateSequenceNumber`, `UpdateTimestamp`, `UpdateReasons`, `EntryNumber`...)
+  are read; before, such a CSV was taken for `$MFT` output, and its records had no time, reason or
+  journal number.
+- **The raw `$J`** in a collection, a plain ZIP or a disk image. The **USN Journal** step of
+  recommended indexing runs MFTECmd on it; it is started on its own after the ingest when the
+  evidence holds a journal, and the evidence page's *Indexed on demand* section has a
+  **USN journal ($J)** row to run it again (**Rebuild**). The names recognised are `$UsnJrnl:$J`
+  (also URL-encoded, `$UsnJrnl%3A$J`), `$J`, `UsnJrnl_J`, `$UsnJrnl_$J`, and the `$UsnJrnl` file
+  Kairon copies out of a disk image.
+
+When the volume's `$MFT` was collected too, in the same folder as the journal or at the volume root
+above `$Extend`, MFTECmd gets it as well (`-m`) and each record has its full path. Without it a
+record has the file name but not its folder, and the evidence page says so.
+
+Each record becomes a file event (`artifact.type` `usn`): `file_created`, `file_deleted`,
+`file_rename_old_name` / `file_rename_new_name`, `file_modified` (data overwritten, extended or
+truncated), `file_metadata_changed`, or `usn_record` for the rest, with `usn.reason` (the reasons
+MFTECmd lists, comma-separated), `usn.usn`, and the file and parent references as
+`entry-sequence`. The built-in rules run on the records as on any ingested artifact. Every record
+is indexed.
+
+On dfir-lab's anti-forensics sample (`UsnJrnl_J` and `MFT` in a plain ZIP), the journal gives 120
+records with full paths, including the creation and deletion of `case\secret_plans.txt`.
 
 ## Summary versus full
 
@@ -122,5 +156,5 @@ Correlate with:
 - `$SI` versus `$FN` timestamp differences require manual interpretation; `SI<FN` is a lead, not proof (some installers and archive tools set `$SI` times too).
 - `$LogFile` is read only from LogFileParser's output (`lf_*` columns, `|`-separated): file creation, deletion, rename and alternate data stream creation become file events. Its `$STANDARD_INFORMATION` updates are not judged for timestomping: they usually write only part of the attribute, and LogFileParser shows the times not written as 1601-01-01.
 - Full MFT volume can be large.
-- USN Journal support is not a stable default feature in this deployment.
+- The USN journal only holds what it has not overwritten yet: on a busy volume that can be hours or days. A journal collected without the volume's `$MFT` gives file names without their folders.
 

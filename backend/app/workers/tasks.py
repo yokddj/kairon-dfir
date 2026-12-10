@@ -71,6 +71,7 @@ from app.ingest.raw_parsers.mftecmd_backend import MFTECMD_BACKEND_CSV, detect_m
 from app.ingest.raw_parsers.recmd_backend import RECMD_BACKEND_CSV, USER_ACTIVITY_ARTIFACT_TYPES, detect_recmd_backend, iter_recmd_user_activity_batches
 from app.ingest.raw_parsers.registry_persistence_summary import PARSER_NAME as REGISTRY_PERSISTENCE_PARSER, REGISTRY_ARTIFACT_TYPE as REGISTRY_PERSISTENCE_ARTIFACT_TYPE, detect_registry_persistence_backend, iter_registry_persistence_batches
 from app.ingest.raw_parsers.sbecmd_backend import SBECMD_BACKEND_CSV, detect_sbecmd_backend, iter_sbecmd_batches
+from app.ingest.raw_parsers.usn_backend import USN_ARTIFACT_TYPE, USN_BACKEND_CSV, iter_usn_batches
 from app.ingest.raw_parsers import persistence_sniper
 from app.ingest.raw_parsers.srumecmd_backend import SRUM_PARSERS, SRUMECMD_BACKEND_CSV, detect_srum_backend, find_srum_databases, iter_srumecmd_batches
 from app.ingest.raw_parsers.evtx_parser import EvtxRawParser
@@ -731,6 +732,16 @@ def enqueue_persistence_sniper_index(evidence_id: str, *, force: bool = False) -
 def enqueue_shellbags_index(evidence_id: str, *, force: bool = False) -> str:
     job = ingest_queue.enqueue(
         "app.workers.tasks.index_shellbags_for_evidence",
+        evidence_id,
+        force,
+        job_timeout=max(int(settings.artifact_retry_job_timeout_seconds or settings.ingest_job_timeout_seconds or 0), 60),
+    )
+    return job.id
+
+
+def enqueue_usn_index(evidence_id: str, *, force: bool = False) -> str:
+    job = ingest_queue.enqueue(
+        "app.workers.tasks.index_usn_for_evidence",
         evidence_id,
         force,
         job_timeout=max(int(settings.artifact_retry_job_timeout_seconds or settings.ingest_job_timeout_seconds or 0), 60),
@@ -9231,6 +9242,179 @@ def index_shellbags_for_evidence(evidence_id: str, force: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001
         logger.exception("Shellbags indexing failed for evidence %s", evidence_id)
         _update_shellbags_metadata(evidence_id, {"run_id": run_id, "status": "failed", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": SBECMD_BACKEND_CSV, "error": str(exc)})
+        raise
+    finally:
+        db.close()
+
+
+def _usn_docs_query(case_id: str, evidence_id: str) -> dict:
+    return {
+        "bool": {
+            "filter": [
+                {"term": {"case_id": case_id}},
+                {"term": {"evidence_id": evidence_id}},
+                {"term": {"artifact.type": USN_ARTIFACT_TYPE}},
+                {"term": {"artifact.parser": USN_BACKEND_CSV}},
+            ]
+        }
+    }
+
+
+def _usn_docs_count(case_id: str, evidence_id: str) -> int:
+    try:
+        return int((count_documents(get_events_index(case_id), _usn_docs_query(case_id, evidence_id)).get("count") or 0))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not count USN journal docs for evidence %s: %s", evidence_id, exc)
+        return 0
+
+
+def _update_usn_metadata(evidence_id: str, run: dict) -> None:
+    isolated_db = SessionLocal()
+    try:
+        evidence = isolated_db.get(Evidence, evidence_id)
+        if not evidence:
+            return
+        metadata = dict(evidence.metadata_json or {})
+        runs = [item for item in list(metadata.get("usn_journal_runs") or []) if isinstance(item, dict) and str(item.get("run_id") or "") != str(run.get("run_id") or "")]
+        runs.append(run)
+        metadata["usn_journal_runs"] = runs[-10:]
+        metadata["usn_journal"] = dict(run)
+        metadata["usn_journal_status"] = run.get("status") or metadata.get("usn_journal_status")
+        metadata["usn_journal_records_indexed"] = int(run.get("records_indexed") or metadata.get("usn_journal_records_indexed") or 0)
+        metadata["usn_journal_tooling_missing"] = bool(run.get("tooling_missing", False))
+        if run.get("status") in {"completed", "no_data", "failed", "tooling_missing"}:
+            metadata = close_indexing_plan_job(metadata, step_id="usn_journal", status=str(run.get("status")))
+        evidence.metadata_json = merge_evidence_metadata(evidence.metadata_json or {}, metadata)
+        isolated_db.commit()
+    finally:
+        isolated_db.close()
+
+
+def index_usn_for_evidence(evidence_id: str, force: bool = False) -> dict:
+    """Index the raw $UsnJrnl:$J streams of an evidence: MFTECmd reads each one (with the $MFT
+    beside it, when collected, for full parent paths), and the built-in rules run on the records
+    as on any ingested artifact."""
+    run_id = f"usn-{evidence_id}-{int(time.time())}"
+    started_at = utc_now().isoformat()
+    _update_usn_metadata(evidence_id, {"run_id": run_id, "status": "running", "started_at": started_at, "finished_at": None, "backend": USN_BACKEND_CSV, "records_indexed": 0})
+    db = SessionLocal()
+    try:
+        evidence = db.get(Evidence, evidence_id)
+        if not evidence:
+            raise RuntimeError("Evidence not found")
+        backend = detect_mftecmd_backend()
+        if not backend.get("available"):
+            result = {
+                "run_id": run_id,
+                "status": "tooling_missing",
+                "started_at": started_at,
+                "finished_at": utc_now().isoformat(),
+                "backend": USN_BACKEND_CSV,
+                "records_indexed": 0,
+                "tooling_missing": True,
+                "error": str(backend.get("error") or "MFTECmd backend is not available"),
+            }
+            _update_usn_metadata(evidence_id, result)
+            return result
+        existing = _usn_docs_count(evidence.case_id, evidence.id)
+        if existing > 0 and not force:
+            result = {"run_id": run_id, "status": "completed", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": USN_BACKEND_CSV, "backend_version": backend.get("version") or "", "records_indexed": existing, "warnings": ["usn_journal_already_indexed"]}
+            _update_usn_metadata(evidence_id, result)
+            return result
+        index_name = ensure_case_index(evidence.case_id)
+        artifact = db.query(Artifact).filter(Artifact.evidence_id == evidence.id, Artifact.artifact_type == USN_ARTIFACT_TYPE, Artifact.parser == USN_BACKEND_CSV).first()
+        if existing > 0:
+            try:
+                get_opensearch_client().delete_by_query(
+                    index=index_name,
+                    body={"query": _usn_docs_query(evidence.case_id, evidence.id)},
+                    params={"refresh": "true", "ignore_unavailable": "true"},
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Could not clear previous USN journal docs for evidence %s: %s", evidence.id, exc)
+            if artifact:
+                db.query(DetectionResult).filter(DetectionResult.artifact_id == artifact.id).delete(synchronize_session=False)
+                db.commit()
+        if not artifact:
+            artifact = Artifact(case_id=evidence.case_id, evidence_id=evidence.id, name="USN Journal", artifact_type=USN_ARTIFACT_TYPE, source_path="$Extend/$UsnJrnl:$J", parser=USN_BACKEND_CSV, status="processing", record_count=0)
+            db.add(artifact)
+            db.commit()
+            db.refresh(artifact)
+        else:
+            artifact.status = "processing"
+            db.commit()
+        runtime_settings = load_runtime_settings(db)
+        batch_size = max(int(runtime_settings.get("OPENSEARCH_BULK_DOCS") or settings.opensearch_bulk_docs or 1000), 1)
+        artifact_meta = {
+            **dict(evidence.metadata_json or {}),
+            "name": artifact.name,
+            "source_path": artifact.source_path,
+            "artifact_type": USN_ARTIFACT_TYPE,
+            "parser": USN_BACKEND_CSV,
+            "detected_host": str((evidence.metadata_json or {}).get("provided_host") or evidence.detected_host or "").strip() or None,
+            "provided_host": str((evidence.metadata_json or {}).get("provided_host") or "").strip() or None,
+            "detected_user": evidence.detected_user,
+        }
+        started = time.perf_counter()
+        latest: dict = {}
+        detections = 0
+        detection_errors: list[str] = []
+        for batch, progress in iter_usn_batches(case_id=evidence.case_id, evidence_id=evidence.id, artifact_id=artifact.id, artifact_meta=artifact_meta, batch_size=batch_size):
+            latest = dict(progress)
+            if not batch:
+                continue
+            for doc in batch:
+                apply_case_host_identity(db, evidence.case_id, doc)
+            bulk_index_events_with_report(
+                evidence.case_id,
+                batch,
+                index=index_name,
+                refresh=False,
+                max_bulk_docs=batch_size,
+                max_bulk_bytes=int(runtime_settings.get("OPENSEARCH_BULK_BYTES") or settings.opensearch_bulk_bytes or 10485760),
+                apply_host_identity=False,
+                apply_fingerprint=False,
+            )
+            created, warning = _safe_create_builtin_detections_isolated(case_id=evidence.case_id, evidence_id=evidence.id, artifact_id=artifact.id, artifact_name=artifact.name, documents=batch)
+            detections += created
+            if warning:
+                detection_errors.append(warning)
+        refresh_index(index_name, raise_on_error=False)
+        indexed = _usn_docs_count(evidence.case_id, evidence.id)
+        artifact.record_count = indexed
+        artifact.status = "completed" if indexed else "parsed_empty"
+        db.commit()
+        warnings: list[str] = []
+        if not indexed:
+            warnings.append("usn_journal_no_data" if latest.get("sources_total") else "usn_journal_not_detected")
+        if latest.get("sources_parsed") and not latest.get("sources_with_mft"):
+            warnings.append("usn_journal_without_mft_parent_paths")
+        result = {
+            "run_id": run_id,
+            "status": "completed" if indexed else "no_data",
+            "started_at": started_at,
+            "finished_at": utc_now().isoformat(),
+            "backend": USN_BACKEND_CSV,
+            "backend_version": latest.get("backend_version") or backend.get("version") or "",
+            "records_indexed": indexed,
+            "sources_total": int(latest.get("sources_total") or 0),
+            "sources_parsed": int(latest.get("sources_parsed") or 0),
+            "sources_failed": int(latest.get("sources_failed") or 0),
+            "sources_with_mft": int(latest.get("sources_with_mft") or 0),
+            "records_by_source": latest.get("records_by_source") or {},
+            "event_types": latest.get("event_types") or {},
+            "detections_created": detections,
+            "errors": (latest.get("errors") or []) + [{"error": item} for item in detection_errors[-3:]],
+            "elapsed_seconds": round(time.perf_counter() - started, 2),
+            "artifact_id": artifact.id,
+            "warnings": warnings,
+        }
+        _update_usn_metadata(evidence_id, result)
+        log_activity(db, activity_type="usn_journal_indexed", title="USN journal indexed", message=f"Indexed {indexed} USN journal records for {evidence.original_filename}", case_id=evidence.case_id, evidence_id=evidence.id, metadata=result)
+        return result
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("USN journal indexing failed for evidence %s", evidence_id)
+        _update_usn_metadata(evidence_id, {"run_id": run_id, "status": "failed", "started_at": started_at, "finished_at": utc_now().isoformat(), "backend": USN_BACKEND_CSV, "error": str(exc)})
         raise
     finally:
         db.close()

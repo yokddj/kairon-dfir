@@ -192,7 +192,8 @@ def _is_usn_record(lowered: dict[str, object], path: Path) -> bool:
     if "usn" in lower_name or "usnjrnl" in lower_name or "$j" in lower_name:
         return True
     keys = set(lowered)
-    return bool({"reason", "usn", "filereference"} & keys and {"timestamp", "updatetimestamp", "filepath", "fullpath"} & keys)
+    # MFTECmd's current $J output names them UpdateSequenceNumber / UpdateReasons; older exports Usn / Reason.
+    return bool({"reason", "usn", "filereference", "updatereasons", "updatesequencenumber"} & keys and {"timestamp", "updatetimestamp", "filepath", "fullpath"} & keys)
 
 
 def _normalize_usn_reason(reason: str | None) -> str | None:
@@ -270,18 +271,19 @@ def _classify_mft_event(is_directory: bool, in_use: bool | None, ads_list: list[
 
 
 def _classify_usn_event(reason: str | None) -> tuple[str, str, list[str]]:
-    normalized = str(reason or "").upper()
-    if "FILE_CREATE" in normalized:
+    # USN_REASON_FILE_CREATE, FILE_CREATE and MFTECmd's FileCreate all become FILECREATE.
+    normalized = str(reason or "").upper().replace("USN_REASON_", "").replace("_", "")
+    if "FILECREATE" in normalized:
         return "file_created", "usn_file_create", ["filesystem", "usn", "file_created"]
-    if "FILE_DELETE" in normalized:
+    if "FILEDELETE" in normalized:
         return "file_deleted", "usn_file_delete", ["filesystem", "usn", "file_deleted"]
-    if "RENAME_OLD_NAME" in normalized or "FILE_RENAME_OLD_NAME" in normalized:
+    if "RENAMEOLDNAME" in normalized:
         return "file_rename_old_name", "usn_rename_old_name", ["filesystem", "usn", "file_renamed"]
-    if "RENAME_NEW_NAME" in normalized or "FILE_RENAME_NEW_NAME" in normalized:
+    if "RENAMENEWNAME" in normalized:
         return "file_rename_new_name", "usn_rename_new_name", ["filesystem", "usn", "file_renamed"]
-    if any(token in normalized for token in {"DATA_OVERWRITE", "DATA_EXTEND", "DATA_TRUNCATION"}):
+    if any(token in normalized for token in {"DATAOVERWRITE", "DATAEXTEND", "DATATRUNCATION"}):
         return "file_modified", "usn_file_modified", ["filesystem", "usn", "file_modified"]
-    if "BASIC_INFO_CHANGE" in normalized:
+    if "BASICINFOCHANGE" in normalized:
         return "file_metadata_changed", "usn_file_metadata_changed", ["filesystem", "usn", "file_modified"]
     return "usn_record", "usn_record_observed", ["filesystem", "usn"]
 
@@ -981,6 +983,15 @@ def _build_mft_document_fast(case_id: str, evidence_id: str, artifact_id: str, p
     return doc
 
 
+def _usn_reference(lowered: dict[str, object], entry_key: str, sequence_key: str) -> str | None:
+    """MFTECmd's $J output gives the MFT entry and sequence numbers apart; join them as entry-sequence."""
+    entry = _normalize_value(_get(lowered, entry_key))
+    if not entry:
+        return None
+    sequence = _normalize_value(_get(lowered, sequence_key))
+    return f"{entry}-{sequence}" if sequence else entry
+
+
 def _build_usn_document(case_id: str, evidence_id: str, artifact_id: str, path: Path, artifact_meta: dict, raw_row: dict, lowered: dict[str, object]) -> dict:
     timestamp, timestamp_type = _infer_timestamp_for_usn(lowered)
     source_file = _normalize_windows_path(_get(lowered, "SourceFile", "SourceFilename")) or path.name
@@ -988,7 +999,7 @@ def _build_usn_document(case_id: str, evidence_id: str, artifact_id: str, path: 
     file_path = effective["path"]
     file_name = effective["name"]
     extension = _normalize_value(_get(lowered, "Extension")) or effective["extension"]
-    reason = _normalize_usn_reason(_get(lowered, "Reason", "Reasons"))
+    reason = _normalize_usn_reason(_get(lowered, "Reason", "Reasons", "UpdateReasons"))
     event_type, action, base_tags = _classify_usn_event(reason)
     doc = _base_document(case_id, evidence_id, artifact_id, artifact_meta, source_file, raw_row, "usn", timestamp, timestamp_type)
     doc["event"].update(
@@ -1033,9 +1044,9 @@ def _build_usn_document(case_id: str, evidence_id: str, artifact_id: str, path: 
     doc["usn"].update(
         {
             "timestamp": timestamp,
-            "file_reference": _normalize_value(_get(lowered, "FileReference")),
-            "parent_file_reference": _normalize_value(_get(lowered, "ParentFileReference")),
-            "usn": _normalize_value(_get(lowered, "Usn")),
+            "file_reference": _normalize_value(_get(lowered, "FileReference")) or _usn_reference(lowered, "EntryNumber", "SequenceNumber"),
+            "parent_file_reference": _normalize_value(_get(lowered, "ParentFileReference")) or _usn_reference(lowered, "ParentEntryNumber", "ParentSequenceNumber"),
+            "usn": _normalize_value(_get(lowered, "Usn", "UpdateSequenceNumber")),
             "reason": reason,
             "reasons": reason,
             "source_info": _normalize_value(_get(lowered, "SourceInfo")),
@@ -1061,7 +1072,7 @@ def _build_usn_document(case_id: str, evidence_id: str, artifact_id: str, path: 
             _normalize_windows_path(_get(lowered, "FullPath")),
             _normalize_windows_path(_get(lowered, "FilePath")),
             _normalize_windows_path(_get(lowered, "Path")),
-            _normalize_value(_get(lowered, "Reason", "Reasons")),
+            _normalize_value(_get(lowered, "Reason", "Reasons", "UpdateReasons")),
             _normalize_value(_get(lowered, "FileReference")),
         ],
     )

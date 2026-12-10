@@ -8,12 +8,16 @@ import OptionalIndexing from "./OptionalIndexing";
 
 const checksMock = vi.fn();
 const runChecksMock = vi.fn();
+const usnMock = vi.fn(() => Promise.resolve({ source_present: false }));
+const runUsnMock = vi.fn();
 vi.mock("../../api/client", () => ({
   api: {
     getEvidenceMftDiagnostic: () => Promise.resolve({}),
     getEvidenceRegistryDiagnostic: () => Promise.resolve({ hives_present: false }),
     getEvidencePersistenceChecks: (...args: unknown[]) => checksMock(...args),
     indexEvidencePersistenceChecks: (...args: unknown[]) => runChecksMock(...args),
+    getEvidenceUsnJournal: () => usnMock(),
+    indexEvidenceUsnJournal: (...args: unknown[]) => runUsnMock(...args),
   },
 }));
 vi.mock("../../context/NotificationsContext", () => ({ useNotifications: () => ({ notify: vi.fn() }) }));
@@ -54,5 +58,29 @@ describe("OptionalIndexing persistence checks", () => {
     const { container } = renderRow();
     await waitFor(() => expect(checksMock).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("OptionalIndexing USN journal", () => {
+  const usnBase = { evidence_id: "ev-1", source_present: true, tool_available: true, records_indexed: 0, sources_total: 1, sources_with_mft: 1, warnings: [] };
+
+  it("offers Index for a raw $J that was not indexed", async () => {
+    checksMock.mockResolvedValue({ ...base, source_present: false, status: "not_run" });
+    usnMock.mockResolvedValueOnce({ ...usnBase, status: "not_run" } as never);
+    runUsnMock.mockResolvedValue({ accepted: true });
+    renderRow();
+    expect(await screen.findByText(/not indexed/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Index" }));
+    await waitFor(() => expect(runUsnMock).toHaveBeenCalledWith("ev-1", { force: true }));
+  });
+
+  it("links the records and says when no $MFT gave their folders", async () => {
+    checksMock.mockResolvedValue({ ...base, source_present: false, status: "not_run" });
+    usnMock.mockResolvedValueOnce({ ...usnBase, status: "completed", records_indexed: 120, sources_with_mft: 0 } as never);
+    renderRow();
+    const link = await screen.findByRole("link", { name: /120 records/ });
+    expect(link).toHaveAttribute("href", "/cases/case-1/search?evidence_id=ev-1&artifact_type=usn");
+    expect(screen.getByText(/No \$MFT beside the journal/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Rebuild" })).toBeInTheDocument();
   });
 });

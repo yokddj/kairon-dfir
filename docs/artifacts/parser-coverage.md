@@ -21,7 +21,7 @@ The structured source of truth is [`docs/data/parser-coverage.json`](../data/par
 | --- | --- | --- | --- | --- | --- |
 | Windows Event Logs / EVTX | stable | EVTX, CSV, JSON, JSONL | EvtxECmd, Velociraptor, KAPE | Search, Timeline, Detections, Command History, Process Graph | Field richness depends on event payload and audit policy. |
 | $MFT / MFTECmd | stable | CSV, JSON, JSONL, raw $MFT inventory | MFTECmd, KAPE, Velociraptor | Search, Timeline | Full indexing is explicit because volume can be high. |
-| USN Journal | partial | CSV, JSON, JSONL | MFTECmd parsed output | Search, Timeline | No active raw UsnJrnl2Csv backend. |
+| USN Journal | stable | raw `$J`, CSV, JSON, JSONL | MFTECmd (raw `$J` on the Linux worker), MFTECmd parsed output | Search, Timeline, Detections | Raw `$J` is read by the USN Journal indexing step; without the volume's `$MFT` records have no folder. Only what the journal has not overwritten. |
 | Prefetch | stable | PF, CSV | native raw parser, PECmd CSV | Search, Timeline | Prefetch has no parent process or command line; raw PECmd rebuild is disabled on Linux (Windows decompression dependency). |
 | Registry / RECmd | partial | CSV, raw hives | RECmd, KAPE, Velociraptor | Search, Timeline | Not every registry key has a semantic parser. |
 | Windows Error Reporting | beta | Report.wer, EVTX 1000/1001/1002 | native raw parser, EVTX normalizers | Search, Timeline | Crash dumps are kept, not analysed; localized signature names are read by position for known report types only. |
@@ -63,7 +63,7 @@ Quick reference for locating the parser code and recognizing typical input filen
 | Jump Lists | `*_JLECmd_Output.csv`, raw `automaticDestinations`/`customDestinations` | `backend/app/ingest/jumplists/*` |
 | Registry | `*_RECmd_Output.csv`, RECmd Batch outputs | `backend/app/ingest/eztools/recmd.py` |
 | MFT | `*_MFTECmd_Output.csv` | `backend/app/ingest/eztools/mftecmd.py` |
-| USN Journal | CSVs of `$J`/`UsnJrnl` parsed by MFTECmd | `backend/app/ingest/eztools/mftecmd.py` |
+| USN Journal | CSVs of `$J`/`UsnJrnl` parsed by MFTECmd, raw `$UsnJrnl:$J` / `$J` / `UsnJrnl_J` | `backend/app/ingest/eztools/mftecmd.py`, `backend/app/ingest/raw_parsers/usn_backend.py` |
 | SRUM | raw `SRUDB.dat`, `*_SrumECmd_Output.csv`, `*NetworkUsage*.csv`, `*ApplicationResourceUsage*.csv` | `backend/app/ingest/raw_parsers/srum_esedb.py`, `backend/app/ingest/eztools/srumecmd.py` |
 | Scheduled Tasks | raw Task Scheduler XML, `*ScheduledTasks*.csv`, `*TaskScheduler*.csv` | `backend/app/ingest/scheduled_tasks/*` |
 | Defender | `DetectionHistory`, `MPLog*.log`, `*Defender*.csv/json` | `backend/app/ingest/defender/*` |

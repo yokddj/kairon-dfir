@@ -3770,6 +3770,19 @@ export type StartupPersistenceItem = {
   raw?: Record<string, unknown>;
 };
 
+export type EvidenceUsnJournalStatus = {
+  evidence_id: string;
+  source_present: boolean;
+  tool_available: boolean;
+  status: string;
+  records_indexed: number;
+  sources_total: number;
+  sources_with_mft: number;
+  finished_at?: string | null;
+  warnings: string[];
+  error?: string | null;
+};
+
 export type EvidencePersistenceChecksStatus = {
   evidence_id: string;
   source_present: boolean;
@@ -7689,6 +7702,8 @@ export const api = {
   indexEvidenceDefenderEvtx: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; parser: string; mode: string }>(`/evidences/${evidenceId}/defender-evtx-index`, { method: "POST", body: JSON.stringify(payload) }),
   getEvidencePersistenceChecks: (evidenceId: string) => request<EvidencePersistenceChecksStatus>(`/evidences/${evidenceId}/persistence-checks`),
   indexEvidencePersistenceChecks: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/persistence-checks-index`, { method: "POST", body: JSON.stringify(payload) }),
+  getEvidenceUsnJournal: (evidenceId: string) => request<EvidenceUsnJournalStatus>(`/evidences/${evidenceId}/usn-journal`),
+  indexEvidenceUsnJournal: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/usn-index`, { method: "POST", body: JSON.stringify(payload) }),
   indexEvidenceSrum: (evidenceId: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; backend: string; mode: string }>(`/evidences/${evidenceId}/srum-index`, { method: "POST", body: JSON.stringify(payload) }),
   rebuildEvidenceCoreEzArtifact: (evidenceId: string, artifactType: string, payload: { force?: boolean } = {}) => request<{ accepted: boolean; run_id: string; evidence_id: string; status: string; artifact_type: string; tool: string; backend: string; backend_variant: string }>(`/evidences/${evidenceId}/core-ez-rebuild/${artifactType}`, { method: "POST", body: JSON.stringify(payload) }),
   getProblematicArtifacts: (evidenceId: string) => request<ProblematicArtifactsResponse>(`/evidences/${evidenceId}/problematic-artifacts`),
