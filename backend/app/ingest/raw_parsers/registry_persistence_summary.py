@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import unquote
 
 from app.core.storage import build_evidence_root, evidence_staging_dir, sanitize_relative_path
+from app.ingest.raw_parsers.hive_recovery import recovered_hive
 
 
 PARSER_NAME = "registry_persistence_summary"
@@ -217,7 +218,8 @@ def _infer_user_hint(source_path: str) -> str | None:
 def _extract_hive_rows(hive: HiveSource) -> Iterable[dict[str, Any]]:
     from Registry import Registry
 
-    reg = Registry.Registry(str(hive.local_path))
+    # Read with its .LOG1/.LOG2 applied when the collection kept them beside the hive.
+    reg = Registry.Registry(str(recovered_hive(Path(hive.local_path))[0]))
     if hive.hive == "SOFTWARE":
         yield from _extract_values(reg, hive, "Microsoft\\Windows\\CurrentVersion\\Run", "autorun", "HKLM Run")
         yield from _extract_values(reg, hive, "Microsoft\\Windows\\CurrentVersion\\RunOnce", "autorun", "HKLM RunOnce")

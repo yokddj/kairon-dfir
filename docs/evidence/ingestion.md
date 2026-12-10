@@ -117,14 +117,14 @@ sit in it, recognised by extension or by name and signature:
   records (`Shell Folders`, `C:\Users\<name>\Desktop`). A bare `UsrClass.dat` names no user, so
   its Shellbags have none.
 
-Transaction logs (`.LOG1`, `.LOG2`) are not applied by the native hive parsers (`SYSTEM`, `SAM`,
-`SOFTWARE`, `Amcache.hve`): a hive that was not cleanly closed is read as written. On the dfir-lab
-training samples, a ZIP with `Administrator_NTUSER.DAT`, `NTUSER.DAT` and `UsrClass.dat` gives
+A hive's transaction logs (`.LOG1`, `.LOG2`) are applied when they sit beside it; see
+[Transaction logs](../artifacts/registry.md#transaction-logs). On the dfir-lab training samples, a ZIP with `Administrator_NTUSER.DAT`, `NTUSER.DAT` and `UsrClass.dat` gives
 101 user activity records (UserAssist, RecentDocs, OpenSaveMRU) of `Administrator` and
 `mortysmith`, and 5 Shellbags. Also on those samples, a ZIP of 197 Prefetch files and their PECmd CSV used to
 index the CSV only; the `.pf` files are now read too (196; the other one is all zeros). A `SYSTEM`
 hive gives 183 ShimCache entries where AppCompatCacheParser lists 266: 83 of the extra rows are
-packaged (UWP) apps, which the native parser leaves out, and one comes from the transaction log.
+packaged (UWP) apps, which the native parser leaves out, and one comes from the transaction log
+(applied, it changes an entry the native parser already lists, so the count stays 183).
 
 A raw `$J` USN journal (`UsnJrnl_J`, `$J`) is read after the ingest by the **USN Journal** step,
 with the `MFT` beside it for full paths; see
