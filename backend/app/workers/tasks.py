@@ -1905,6 +1905,10 @@ _ON_DEMAND_INDEXING_METADATA_RESET: dict[str, Any] = {
     "persistence_sniper_runs": [],
     "persistence_sniper_status": "",
     "persistence_sniper_records_indexed": 0,
+    "usn_journal": {},
+    "usn_journal_runs": [],
+    "usn_journal_status": "",
+    "usn_journal_records_indexed": 0,
 }
 
 
