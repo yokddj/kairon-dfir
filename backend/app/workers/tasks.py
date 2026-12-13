@@ -5157,10 +5157,12 @@ def ingest_evidence(evidence_id: str) -> None:
                 db.commit()
                 db.refresh(evidence)
                 metadata = dict(evidence.metadata_json or {})
-        if metadata.get("reprocess_cleanup_pending"):
-            metadata = _run_pending_reprocess_cleanup(db, evidence, metadata)
+        # The baseline reads the events the case's detections, bookmarks and
+        # findings point to, so it runs before the cleanup deletes them.
         if metadata.get("reconciliation_baseline_pending"):
             metadata = _run_pending_reconciliation_baseline(db, evidence, metadata)
+        if metadata.get("reprocess_cleanup_pending"):
+            metadata = _run_pending_reprocess_cleanup(db, evidence, metadata)
         if not current_run_id:
             current_run_id = f"ingest-{evidence.id}"
         if not metadata.get("current_ingest_run_id"):

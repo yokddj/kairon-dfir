@@ -46,6 +46,31 @@ def _evtx_event(event_id: str = "evt-1", record_id: int = 101, *, risk_score: in
     }
 
 
+def _fake_scope(events: list[dict]):
+    """Stands in for reconciliation._event_scope: the given events of the
+    evidence whose `field` is one of `values`."""
+    calls: list[tuple[str, list[str]]] = []
+
+    def scope(case_id, evidence_id, field, values):
+        wanted = {str(value) for value in values}
+        calls.append((field, sorted(wanted)))
+        return [event for event in events if str(event.get(field) or "") in wanted]
+
+    scope.calls = calls  # type: ignore[attr-defined]
+    return scope
+
+
+def _patch_lookups(monkeypatch, events: list[dict]):
+    scope = _fake_scope(events)
+    monkeypatch.setattr(reconciliation, "_event_scope", scope)
+    monkeypatch.setattr(
+        reconciliation,
+        "_identity_stats",
+        lambda case_id, evidence_id: {"event_count": len(events), "events_with_stable_id": len(events), "docs_with_stable_id": len(events), "best_effort_count": 0, "by_artifact_type": {}, "collision_count": 0, "collisions": []},
+    )
+    return scope
+
+
 def test_stable_event_id_is_deterministic_across_event_id_and_risk_changes() -> None:
     first = _evtx_event(event_id="evt-1", risk_score=20, source_file="/mnt/one/case-1/ev-1/extracted/Security.evtx")
     second = _evtx_event(event_id="evt-2", risk_score=95, source_file="/mnt/two/case-1/ev-1/extracted/Security.evtx")
@@ -80,7 +105,7 @@ def test_best_effort_fingerprint_marks_data_quality() -> None:
     assert "fingerprint_best_effort" in document["data_quality"]
 
 
-def test_reconciliation_remaps_bookmark_and_revives_stale_detection() -> None:
+def test_reconciliation_remaps_bookmark_and_revives_stale_detection(monkeypatch) -> None:
     db = _session()
     case = Case(id=CASE_ID, name="Case")
     evidence = Evidence(
@@ -139,12 +164,8 @@ def test_reconciliation_remaps_bookmark_and_revives_stale_detection() -> None:
     new_event = apply_event_fingerprint(_evtx_event(event_id="new-evt"))
     assert new_event["stable_event_id"] == stable_id
 
-    original_scope = reconciliation._event_scope
-    reconciliation._event_scope = lambda case_id, evidence_id: [{"id": "new-evt", **new_event}]  # type: ignore[assignment]
-    try:
-        result = reconciliation.reconcile_reprocessed_evidence(db, evidence)
-    finally:
-        reconciliation._event_scope = original_scope  # type: ignore[assignment]
+    _patch_lookups(monkeypatch, [{"id": "new-evt", **new_event}])
+    result = reconciliation.reconcile_reprocessed_evidence(db, evidence)
 
     db.refresh(bookmark)
     db.refresh(detection)
@@ -168,7 +189,7 @@ def _builtin(db, *, rule: str, event_id: str, stable_id: str, fingerprint: str, 
     return detection
 
 
-def test_reprocess_does_not_revive_builtin_detections_the_new_run_replaced_or_dropped() -> None:
+def test_reprocess_does_not_revive_builtin_detections_the_new_run_replaced_or_dropped(monkeypatch) -> None:
     """Built-in rules run again at every ingest: an old detection is never brought back next to its
     new twin (which inherits the analyst's status), nor for a rule that no longer fires."""
     db = _session()
@@ -184,12 +205,8 @@ def test_reprocess_does_not_revive_builtin_detections_the_new_run_replaced_or_dr
     evidence.metadata_json = {"reconciliation_baseline": {"detection_status_by_fingerprint": {"old-fp-1": {"status": "dismissed"}, "old-fp-2": {"status": "new"}}}}
     db.commit()
 
-    original_scope = reconciliation._event_scope
-    reconciliation._event_scope = lambda case_id, evidence_id: [{"id": "new-1", **kept}, {"id": "new-2", **dropped}]  # type: ignore[assignment]
-    try:
-        reconciliation.reconcile_reprocessed_evidence(db, evidence)
-    finally:
-        reconciliation._event_scope = original_scope  # type: ignore[assignment]
+    _patch_lookups(monkeypatch, [{"id": "new-1", **kept}, {"id": "new-2", **dropped}])
+    reconciliation.reconcile_reprocessed_evidence(db, evidence)
 
     for row in (old_kept, old_dropped, twin):
         db.refresh(row)
@@ -222,3 +239,96 @@ def test_reprocess_revival_of_builtin_detection_is_saved(monkeypatch) -> None:
     db.rollback()
     db.refresh(detection)
     assert detection.status == "new"
+
+
+def _evidence_session():
+    db = _session()
+    db.add(Case(id=CASE_ID, name="Case"))
+    evidence = Evidence(id=EVIDENCE_ID, case_id=CASE_ID, original_filename="s.zip", stored_path="/tmp/s.zip", sha256="00", size_bytes=1, evidence_type=EvidenceType.unknown, metadata_json={})
+    db.add(evidence)
+    db.commit()
+    return db, evidence
+
+
+def test_reindex_without_rules_moves_kept_detections_to_the_new_event_ids(monkeypatch) -> None:
+    """Usable search re-indexes without running the rules again: the previous
+    detections are not archived, and each must follow its event to its new id."""
+    db, evidence = _evidence_session()
+    old_event = apply_event_fingerprint(_evtx_event(event_id="old-evt"))
+    detection = _builtin(db, rule="Built-in: Encoded Payload Executed", event_id="old-evt", stable_id=old_event["stable_event_id"], fingerprint="fp-1", status="new")
+    new_event = apply_event_fingerprint(_evtx_event(event_id="new-evt"))
+
+    _patch_lookups(monkeypatch, [{"id": "new-evt", **new_event}])
+    result = reconciliation.reconcile_reprocessed_evidence(db, evidence)
+
+    db.refresh(detection)
+    assert detection.status == "new"
+    assert detection.event_id == "new-evt"
+    assert detection.opensearch_id == "new-evt"
+    assert result["reconciliation_report"]["detections_event_gone"] == 0
+
+
+def test_reindex_marks_a_kept_detection_whose_event_is_gone(monkeypatch) -> None:
+    db, evidence = _evidence_session()
+    gone = apply_event_fingerprint(_evtx_event(event_id="old-1", record_id=1))
+    promoted_event = apply_event_fingerprint(_evtx_event(event_id="old-2", record_id=2))
+    detection = _builtin(db, rule="Built-in: Hidden Program In Staging Folder", event_id="old-1", stable_id=gone["stable_event_id"], fingerprint="fp-1", status="new")
+    promoted = _builtin(db, rule="Built-in: Suspicious Persistence Entry", event_id="old-2", stable_id=promoted_event["stable_event_id"], fingerprint="fp-2", status="promoted_to_finding")
+
+    _patch_lookups(monkeypatch, [])
+    result = reconciliation.reconcile_reprocessed_evidence(db, evidence)
+
+    db.refresh(detection)
+    db.refresh(promoted)
+    assert detection.status == "stale_event_link"
+    assert detection.opensearch_id == "old-1"
+    assert promoted.status == "promoted_to_finding"
+    assert result["reconciliation_report"]["detections_event_gone"] == 1
+
+
+def test_reconciliation_looks_up_only_the_events_something_points_to(monkeypatch) -> None:
+    """The whole evidence is never read (it was capped at 100,000 events, so
+    later events were never relinked): only the stable ids in use are queried."""
+    db, evidence = _evidence_session()
+    pointed = apply_event_fingerprint(_evtx_event(event_id="old-1", record_id=1))
+    _builtin(db, rule="Built-in: Executable Downloaded", event_id="old-1", stable_id=pointed["stable_event_id"], fingerprint="fp-1", status="new")
+    others = [{"id": f"e-{n}", **apply_event_fingerprint(_evtx_event(event_id=f"e-{n}", record_id=1000 + n))} for n in range(5)]
+
+    scope = _patch_lookups(monkeypatch, [{"id": "new-1", **apply_event_fingerprint(_evtx_event(event_id="new-1", record_id=1))}, *others])
+    reconciliation.reconcile_reprocessed_evidence(db, evidence)
+
+    assert scope.calls == [("stable_event_id", [pointed["stable_event_id"]])]
+
+
+def test_baseline_maps_old_event_ids_before_the_events_are_deleted(monkeypatch) -> None:
+    db, evidence = _evidence_session()
+    event = apply_event_fingerprint(_evtx_event(event_id="old-1"))
+    db.add(TimelineBookmark(case_id=CASE_ID, event_id="old-1", stable_event_id=None, title="Key", timestamp=datetime(2026, 5, 20, 8, 0, tzinfo=UTC), remap_status="current"))
+    detection = _builtin(db, rule="Built-in: Executable Downloaded", event_id="old-1", stable_id="", fingerprint="fp-1", status="new")
+    detection.matched_stable_event_id = None
+    db.commit()
+
+    scope = _patch_lookups(monkeypatch, [{"id": "old-1", **event}])
+    baseline = reconciliation.capture_reprocess_baseline(db, evidence)
+
+    db.refresh(detection)
+    assert scope.calls == [("event_id", ["old-1"])]
+    assert baseline["old_event_id_to_stable_event_id"] == {"old-1": event["stable_event_id"]}
+    assert detection.matched_stable_event_id == event["stable_event_id"]
+
+
+def test_event_scope_queries_in_batches_without_a_cap(monkeypatch) -> None:
+    queries: list[tuple[dict, int]] = []
+
+    def fake_iter(case_id, query=None, batch_size=1000, max_docs=100000):
+        queries.append((query, max_docs))
+        return iter([])
+
+    monkeypatch.setattr(reconciliation, "iter_case_events", fake_iter)
+    reconciliation._event_scope(CASE_ID, EVIDENCE_ID, "stable_event_id", [f"s-{n}" for n in range(1200)])
+
+    assert len(queries) == 3
+    assert all(max_docs > 10_000_000 for _query, max_docs in queries)
+    first_filter = queries[0][0]["bool"]["filter"]
+    assert first_filter[0] == {"term": {"evidence_id": EVIDENCE_ID}}
+    assert len(first_filter[1]["terms"]["stable_event_id"]) == 500

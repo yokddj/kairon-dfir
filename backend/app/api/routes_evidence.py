@@ -3934,9 +3934,10 @@ def _queue_reprocess_request(
 
     is_raw_with_discovery = _is_raw_collection_with_discovery(item, existing_metadata)
     preserve_analyst_state = bool(payload.preserve_analyst_state)
+    # Core indexing does not run the rules again, so the previous detections
+    # are kept as they are; reconciliation then moves each one to its event's
+    # new id, or marks it stale_event_link when the event is gone.
     skip_detection_cleanup_for_mode = requested_ingest_mode == USABLE_INGEST_MODE
-    if skip_detection_cleanup_for_mode:
-        preserve_analyst_state = False
     if preserve_analyst_state:
         existing_metadata["reconciliation_baseline_pending"] = {
             "requested_at": _utcnow_iso(),

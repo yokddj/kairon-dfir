@@ -1,20 +1,118 @@
 from __future__ import annotations
 
+import logging
+import sys
 from collections import Counter
+from collections.abc import Iterable
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.core.opensearch import iter_case_events
+from app.core.opensearch import get_events_index, get_opensearch_client, index_exists, iter_case_events
 from app.ingest.fingerprints import compute_event_fingerprint
 from app.models.detection_result import DetectionResult
 from app.models.evidence import Evidence
 from app.models.finding import Finding
 from app.models.timeline_bookmark import TimelineBookmark
 
+logger = logging.getLogger(__name__)
 
-def _event_scope(case_id: str, evidence_id: str) -> list[dict[str, Any]]:
-    return list(iter_case_events(case_id, query={"term": {"evidence_id": evidence_id}}))
+# Values per terms query when looking events up by id. An evidence can hold
+# millions of events, so reconciliation never walks the whole evidence: it
+# fetches only the events the case's detections, bookmarks and findings point to.
+_LOOKUP_BATCH = 500
+_COLLISION_EXAMPLES = 20
+# Detection statuses set by automation that reconciliation must not overwrite
+# when the linked event is gone.
+_KEEP_STATUS_WHEN_EVENT_GONE = frozenset({"stale", "stale_event_link", "promoted_to_finding"})
+
+
+def _event_scope(case_id: str, evidence_id: str, field: str, values: Iterable[Any]) -> list[dict[str, Any]]:
+    """Events of one evidence whose `field` (a keyword field such as
+    `event_id` or `stable_event_id`) is one of `values`, oldest first."""
+    wanted = sorted({str(value).strip() for value in values if str(value or "").strip()})
+    events: list[dict[str, Any]] = []
+    for start in range(0, len(wanted), _LOOKUP_BATCH):
+        query = {
+            "bool": {
+                "filter": [
+                    {"term": {"evidence_id": evidence_id}},
+                    {"terms": {field: wanted[start : start + _LOOKUP_BATCH]}},
+                ]
+            }
+        }
+        events.extend(iter_case_events(case_id, query=query, max_docs=sys.maxsize))
+    return events
+
+
+def _identity_stats(case_id: str, evidence_id: str) -> dict[str, Any]:
+    """Counts of the evidence's events by stable id, computed in OpenSearch
+    (aggregations) so the size of the evidence does not matter."""
+    stats: dict[str, Any] = {
+        "event_count": 0,
+        "events_with_stable_id": 0,
+        "docs_with_stable_id": 0,
+        "best_effort_count": 0,
+        "by_artifact_type": {},
+        "collision_count": 0,
+        "collisions": [],
+    }
+    client = get_opensearch_client()
+    index = get_events_index(case_id)
+    if not index_exists(client, index):
+        return stats
+    scope = {"term": {"evidence_id": evidence_id}}
+    try:
+        result = client.search(
+            index=index,
+            body={
+                "size": 0,
+                "track_total_hits": True,
+                "query": scope,
+                "aggs": {
+                    "with_id": {"filter": {"exists": {"field": "stable_event_id"}}},
+                    "best_effort": {"filter": {"term": {"data_quality": "fingerprint_best_effort"}}},
+                    "by_type": {"terms": {"field": "artifact.type", "size": 500, "missing": "unknown"}},
+                },
+            },
+            params={"ignore_unavailable": "true"},
+        )
+        aggs = result.get("aggregations") or {}
+        stats["event_count"] = int(((result.get("hits") or {}).get("total") or {}).get("value") or 0)
+        stats["docs_with_stable_id"] = int((aggs.get("with_id") or {}).get("doc_count") or 0)
+        stats["best_effort_count"] = int((aggs.get("best_effort") or {}).get("doc_count") or 0)
+        stats["by_artifact_type"] = {str(bucket["key"]): int(bucket["doc_count"]) for bucket in (aggs.get("by_type") or {}).get("buckets") or []}
+        # Exact unique and colliding stable ids, paged so memory stays flat.
+        after: dict | None = None
+        unique = 0
+        colliding = 0
+        examples: list[str] = []
+        while True:
+            composite: dict[str, Any] = {"size": 10000, "sources": [{"stable": {"terms": {"field": "stable_event_id"}}}]}
+            if after:
+                composite["after"] = after
+            page = client.search(
+                index=index,
+                body={"size": 0, "query": scope, "aggs": {"ids": {"composite": composite}}},
+                params={"ignore_unavailable": "true"},
+            )
+            ids = (page.get("aggregations") or {}).get("ids") or {}
+            buckets = ids.get("buckets") or []
+            for bucket in buckets:
+                unique += 1
+                if int(bucket.get("doc_count") or 0) > 1:
+                    colliding += 1
+                    if len(examples) < _COLLISION_EXAMPLES:
+                        examples.append(str((bucket.get("key") or {}).get("stable")))
+            after = ids.get("after_key")
+            if not buckets or not after:
+                break
+        stats["events_with_stable_id"] = unique
+        stats["collision_count"] = colliding
+        stats["collisions"] = examples
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Could not compute event identity stats for evidence %s: %s", evidence_id, exc)
+    return stats
 
 
 def _stable_event_id_for_event(event: dict[str, Any]) -> str | None:
@@ -28,23 +126,34 @@ def _stable_event_id_for_event(event: dict[str, Any]) -> str | None:
 
 
 def capture_reprocess_baseline(db: Session, evidence: Evidence) -> dict[str, Any]:
-    events = _event_scope(evidence.case_id, evidence.id)
-    event_map: dict[str, str] = {}
-    stable_ids: list[str] = []
-    for event in events:
-        technical_id = str(event.get("id") or event.get("event_id") or "").strip()
-        stable_id = _stable_event_id_for_event(event)
-        if technical_id and stable_id:
-            event_map[technical_id] = stable_id
-            stable_ids.append(stable_id)
-
+    """Record, before a reprocess deletes the evidence's events, the stable id
+    of every event the case's bookmarks, detections and findings point to, and
+    the analyst's status of each detection. Only those events are read."""
     bookmarks = db.query(TimelineBookmark).filter(TimelineBookmark.case_id == evidence.case_id).all()
+    detections = db.query(DetectionResult).filter(DetectionResult.case_id == evidence.case_id, DetectionResult.evidence_id == evidence.id).all()
+    findings = db.query(Finding).filter(Finding.case_id == evidence.case_id).all()
+
+    wanted: set[str] = set()
+    wanted.update(str(bookmark.event_id) for bookmark in bookmarks if bookmark.event_id and not bookmark.stable_event_id)
+    wanted.update(str(detection.event_id) for detection in detections if detection.event_id and not detection.matched_stable_event_id)
+    for finding in findings:
+        if finding.related_event_ids and not getattr(finding, "related_stable_event_ids", None):
+            wanted.update(str(event_id) for event_id in finding.related_event_ids if event_id)
+
+    event_map: dict[str, str] = {}
+    for event in _event_scope(evidence.case_id, evidence.id, "event_id", wanted) if wanted else []:
+        stable_id = _stable_event_id_for_event(event)
+        if not stable_id:
+            continue
+        for technical_id in {str(event.get("id") or "").strip(), str(event.get("event_id") or "").strip()}:
+            if technical_id:
+                event_map[technical_id] = stable_id
+
     for bookmark in bookmarks:
         if bookmark.event_id in event_map and not bookmark.stable_event_id:
             bookmark.stable_event_id = event_map[bookmark.event_id]
             bookmark.remap_status = "current"
 
-    detections = db.query(DetectionResult).filter(DetectionResult.case_id == evidence.case_id, DetectionResult.evidence_id == evidence.id).all()
     detection_status_by_fingerprint: dict[str, dict[str, Any]] = {}
     for detection in detections:
         if detection.event_id and not detection.matched_stable_event_id:
@@ -55,15 +164,14 @@ def capture_reprocess_baseline(db: Session, evidence: Evidence) -> dict[str, Any
                 "analyst_note": detection.analyst_note,
             }
 
-    findings = db.query(Finding).filter(Finding.case_id == evidence.case_id).all()
     for finding in findings:
         if finding.related_event_ids and not getattr(finding, "related_stable_event_ids", None):
             finding.related_stable_event_ids = [event_map.get(str(event_id), str(event_id)) for event_id in (finding.related_event_ids or []) if event_id]
 
     db.commit()
     return {
-        "event_count": len(events),
-        "stable_event_ids": sorted(set(stable_ids)),
+        "looked_up_event_count": len(wanted),
+        "stable_event_ids": sorted(set(event_map.values())),
         "old_event_id_to_stable_event_id": event_map,
         "detection_status_by_fingerprint": detection_status_by_fingerprint,
         "bookmark_count": len(bookmarks),
@@ -73,15 +181,27 @@ def capture_reprocess_baseline(db: Session, evidence: Evidence) -> dict[str, Any
 def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str, Any]:
     metadata = dict(evidence.metadata_json or {})
     baseline = dict(metadata.get("reconciliation_baseline") or {})
-    events = _event_scope(evidence.case_id, evidence.id)
+    old_to_stable = dict(baseline.get("old_event_id_to_stable_event_id") or {})
+    bookmarks = db.query(TimelineBookmark).filter(TimelineBookmark.case_id == evidence.case_id).all()
+    detections = db.query(DetectionResult).filter(DetectionResult.case_id == evidence.case_id, DetectionResult.evidence_id == evidence.id).all()
+    correlation_findings = db.query(Finding).filter(Finding.case_id == evidence.case_id, Finding.source == "correlation_engine").all()
+
+    # Only the events something points to are looked up, by stable id.
+    wanted: set[str] = set()
+    for bookmark in bookmarks:
+        stable_id = str(bookmark.stable_event_id or "").strip() or old_to_stable.get(str(bookmark.event_id))
+        if stable_id:
+            wanted.add(str(stable_id))
+    wanted.update(str(detection.matched_stable_event_id).strip() for detection in detections if str(detection.matched_stable_event_id or "").strip())
+    for finding in correlation_findings:
+        wanted.update(str(item) for item in (finding.related_stable_event_ids or []) if item)
+
     stable_to_current: dict[str, dict[str, Any]] = {}
-    collisions: list[str] = []
-    for event in events:
+    for event in _event_scope(evidence.case_id, evidence.id, "stable_event_id", wanted) if wanted else []:
         stable_id = _stable_event_id_for_event(event)
         if not stable_id:
             continue
-        if stable_id in stable_to_current:
-            collisions.append(stable_id)
+        # Oldest first: on a collision the last one wins, as before.
         stable_to_current[stable_id] = {
             "event_id": str(event.get("event_id") or event.get("id") or ""),
             "opensearch_id": str(event.get("id") or event.get("event_id") or ""),
@@ -90,7 +210,7 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
 
     key_events_remapped = 0
     key_events_stale = 0
-    for bookmark in db.query(TimelineBookmark).filter(TimelineBookmark.case_id == evidence.case_id).all():
+    for bookmark in bookmarks:
         stable_id = str(bookmark.stable_event_id or "").strip() or (baseline.get("old_event_id_to_stable_event_id") or {}).get(str(bookmark.event_id))
         if not stable_id:
             continue
@@ -108,7 +228,7 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
     matched_existing = 0
     detections_created = 0
     stale_archived = 0
-    detections = db.query(DetectionResult).filter(DetectionResult.case_id == evidence.case_id, DetectionResult.evidence_id == evidence.id).all()
+    detections_event_gone = 0
     baseline_status = {str(key): value for key, value in dict(baseline.get("detection_status_by_fingerprint") or {}).items()}
     active_fingerprints: Counter[str] = Counter()
     # The reprocess has just produced its own detections (still "new"); the previous run's are
@@ -157,11 +277,17 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
                 detection.status = "new"
         elif detection.status == "stale":
             stale_archived += 1
+        elif stable_id and detection.deleted_at is None and detection.status not in _KEEP_STATUS_WHEN_EVENT_GONE:
+            # A reprocess that does not run the rules again (core indexing)
+            # keeps the previous detections; one whose event is no longer
+            # indexed must not stay active with a link to a deleted event.
+            detection.status = "stale_event_link"
+            detections_event_gone += 1
 
     findings_matched_existing = 0
     findings_created = 0
     findings_stale_removed_or_archived = 0
-    for finding in db.query(Finding).filter(Finding.case_id == evidence.case_id, Finding.source == "correlation_engine").all():
+    for finding in correlation_findings:
         stable_ids = [str(item) for item in (finding.related_stable_event_ids or []) if item]
         if stable_ids:
             findings_matched_existing += 1
@@ -177,18 +303,24 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
         "detections_created": detections_created,
         "key_events_remapped": key_events_remapped,
         "key_events_stale": key_events_stale,
-        "warnings": ["stable_event_id_collision_detected"] if collisions else [],
+        "events_looked_up": len(wanted),
+        "detections_event_gone": detections_event_gone,
+        "warnings": [],
     }
+    stats = _identity_stats(evidence.case_id, evidence.id)
+    if stats["collision_count"]:
+        report["warnings"].append("stable_event_id_collision_detected")
     identity_report = {
         "case_id": evidence.case_id,
         "evidence_id": evidence.id,
         "fingerprint_version": "v1",
-        "events_with_stable_id": len(stable_to_current),
-        "events_missing_stable_id": max(len(events) - len(stable_to_current), 0),
-        "best_effort_count": sum(1 for event in events if "fingerprint_best_effort" in (event.get("data_quality") or [])),
-        "by_artifact_type": dict(Counter(str((event.get("artifact") or {}).get("type") or "unknown") for event in events)),
-        "collision_count": len(set(collisions)),
-        "collisions": sorted(set(collisions))[:20],
+        "event_count": stats["event_count"],
+        "events_with_stable_id": stats["events_with_stable_id"],
+        "events_missing_stable_id": max(stats["event_count"] - stats["docs_with_stable_id"], 0),
+        "best_effort_count": stats["best_effort_count"],
+        "by_artifact_type": stats["by_artifact_type"],
+        "collision_count": stats["collision_count"],
+        "collisions": stats["collisions"],
         "warnings": report["warnings"],
     }
     metadata["reconciliation_report"] = report

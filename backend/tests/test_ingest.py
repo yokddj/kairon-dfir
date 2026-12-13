@@ -14576,7 +14576,11 @@ def test_benchmark_endpoint_disables_preserve_analyst_state_when_skipping_detect
     assert captured["payload"].preserve_analyst_state is False
 
 
-def test_queue_reprocess_usable_search_disables_analyst_state_and_detection_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_queue_reprocess_usable_search_keeps_detections_and_analyst_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Usable search does not run the rules again, so it does not archive the
+    previous detections; it still keeps the analyst's state, so reconciliation
+    moves those detections to their events' new ids (it used to be switched off
+    here, which left them pointing at deleted events)."""
     monkeypatch.setattr("app.api.routes_evidence._ensure_rebuilt_ingest_plan", lambda db, item: item)
     monkeypatch.setattr("app.api.routes_evidence._is_raw_collection_with_discovery", lambda item, metadata: False)
     monkeypatch.setattr(
@@ -14640,7 +14644,7 @@ def test_queue_reprocess_usable_search_disables_analyst_state_and_detection_clea
     assert evidence.metadata_json["reprocess_cleanup_pending"]["detections_cleanup_skipped"] is True
     assert evidence.metadata_json["reprocess_cleanup_pending"]["detection_cleanup_reason"] == "usable_search_skip_detections"
     assert evidence.metadata_json["reprocess_cleanup_pending"]["stale_detection_statuses"] == []
-    assert "reconciliation_baseline_pending" not in evidence.metadata_json
+    assert evidence.metadata_json["reconciliation_baseline_pending"]["preserve_analyst_state"] is True
 
 
 def test_queue_reprocess_benchmark_conflicts_with_active_ingest(monkeypatch: pytest.MonkeyPatch) -> None:

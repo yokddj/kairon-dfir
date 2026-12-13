@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
-import { api } from "../../api/client";
+import { api, type IngestMode } from "../../api/client";
 import { artifactLabel } from "../../lib/artifactRegistry";
 
 type Mode = "previous_selection" | "manual_selection" | "full_rediscovery";
 
 /**
  * "Re-index…": same files as last time (default), a subset of them by family,
- * or a full rediscovery (typed confirmation, since it may parse a different set).
+ * or a full rediscovery (typed confirmation, since it may parse a different set);
+ * and how deep to process: full forensic (all parsers, built-in detections run
+ * again; the default, as in the upload wizard) or usable search (faster, the
+ * rules do not run again and the previous detections are kept).
  */
 export default function ReprocessDialog({
   evidenceId,
@@ -26,6 +29,7 @@ export default function ReprocessDialog({
   onError: (message: string) => void;
 }) {
   const [mode, setMode] = useState<Mode>("previous_selection");
+  const [ingestMode, setIngestMode] = useState<IngestMode>("full_forensic");
   const [excludedTypes, setExcludedTypes] = useState<string[]>([]);
   const [confirmText, setConfirmText] = useState("");
 
@@ -67,7 +71,7 @@ export default function ReprocessDialog({
         parser_options: {},
         preserve_analyst_state: true,
         explicit_confirm: mode === "full_rediscovery",
-        ingest_mode: "usable_search",
+        ingest_mode: ingestMode,
         provided_host: providedHost?.trim() || undefined,
         evtx_profile: "full",
       }),
@@ -128,6 +132,22 @@ export default function ReprocessDialog({
             })}
           </div>
         ) : null}
+        <div className="mt-5">
+          <p className="text-xs text-muted">Processing depth</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <label className={`cursor-pointer rounded-2xl border p-3 text-sm ${ingestMode === "full_forensic" ? "border-accent/50 bg-accent/10 text-ink" : "border-line text-muted"}`}>
+              <input type="radio" name="reprocess-ingest-mode" className="mr-2" checked={ingestMode === "full_forensic"} onChange={() => setIngestMode("full_forensic")} />
+              Full forensic <span className="text-muted">(recommended)</span>
+              <span className="mt-1 block text-xs text-muted">Every parser, and the built-in detections run again on the new records.</span>
+            </label>
+            <label className={`cursor-pointer rounded-2xl border p-3 text-sm ${ingestMode === "usable_search" ? "border-accent/50 bg-accent/10 text-ink" : "border-line text-muted"}`}>
+              <input type="radio" name="reprocess-ingest-mode" className="mr-2" checked={ingestMode === "usable_search"} onChange={() => setIngestMode("usable_search")} />
+              Usable search
+              <span className="mt-1 block text-xs text-muted">Faster. Rules do not run again: previous detections are kept, and those whose record is gone are marked stale.</span>
+            </label>
+          </div>
+        </div>
+
         {mode === "full_rediscovery" ? (
           <label className="mt-4 block text-sm text-muted">
             Type REDISCOVER to confirm.
