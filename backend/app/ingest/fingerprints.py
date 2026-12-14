@@ -8,7 +8,14 @@ import re
 from typing import Any
 
 
-FINGERPRINT_VERSION = "v1"
+# v2: EvtxECmd records are located by their record number
+# (windows.record_number); a record's line or list position and a browser
+# visit's id are part of the id when the parser records them; and a log line
+# or message (no locator, or only its process) adds a digest of its source
+# text. In v1 such events of the same second shared one id, so detections on
+# two of them were deduplicated into one and a re-index could relink a
+# detection or bookmark to another event.
+FINGERPRINT_VERSION = "v2"
 _EXTRACTED_PATH_RE = re.compile(r"^.*?[/\\](?:extracted|staging)[/\\]", re.IGNORECASE)
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:[/\\]")
 
@@ -81,7 +88,8 @@ def _event_locator(payload: dict[str, Any]) -> tuple[str | None, str | None]:
     if artifact_type in {"evtx_raw", "evtx", "windows_event", "sysmon"} or "evtx" in parser_name:
         provider = _first_non_empty(payload, "windows.provider_name", "windows.provider", "event.provider")
         event_id = _first_non_empty(payload, "windows.event_id", "windows.event.code", "event.code")
-        record_id = _first_non_empty(payload, "windows.event_record_id", "windows.record_id", "event.record_id")
+        # EvtxECmd's records keep the number in windows.record_number.
+        record_id = _first_non_empty(payload, "windows.event_record_id", "windows.record_id", "windows.record_number", "event.record_id", "raw.EventRecordId")
         if record_id not in (None, ""):
             return "evtx_record", "|".join(str(part) for part in [provider or "", event_id or "", record_id])
 
@@ -142,7 +150,20 @@ def _event_locator(payload: dict[str, Any]) -> tuple[str | None, str | None]:
             ]
         )
 
+    line_number = _first_non_empty(payload, "raw.line_number", "macos.line_number", "linux.line_number", "log.line_number")
+    if line_number not in (None, "") and str(line_number).strip() not in {"", "0", "None"}:
+        return "file_line", str(line_number).strip()
+
     return None, None
+
+
+def _message_digest(payload: dict[str, Any]) -> str | None:
+    # The source text first: the normalized message may be reworded by a
+    # later version, the raw one comes from the evidence.
+    message = _first_non_empty(payload, "raw.message", "raw.line", "raw.command", "message", "raw_summary")
+    if message in (None, ""):
+        return None
+    return hashlib.sha256(str(message).encode("utf-8", errors="ignore")).hexdigest()
 
 
 def compute_event_fingerprint(event: dict[str, Any]) -> FingerprintResult:
@@ -194,6 +215,21 @@ def compute_event_fingerprint(event: dict[str, Any]) -> FingerprintResult:
     best_effort = not bool(locator_value)
     if best_effort:
         components["best_effort"] = True
+    if best_effort or locator_type in {"file_line", "process_start"}:
+        # Log lines, log messages of one process and shell history lines of
+        # the same second differ only by their position and text. A process
+        # start locator is also what a process's log message gets.
+        components["message_digest"] = _message_digest(event)
+    # A record's position in its source tells apart records that share every
+    # other value (two KnowledgeC rows for one URL and second, two favourite
+    # volumes with one path), and so does a browser visit's own id.
+    line_number = _first_non_empty(event, "raw.line_number", "macos.line_number", "linux.line_number", "log.line_number")
+    if line_number not in (None, ""):
+        components["line_number"] = str(line_number).strip()
+    if locator_type == "url_time":
+        visit_id = _first_non_empty(event, "browser.visit_id", "raw.raw_visit_id", "raw.visit_id")
+        if visit_id not in (None, ""):
+            components["visit_id"] = str(visit_id).strip()
     material = json.dumps(components, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     digest = hashlib.sha256(material.encode("utf-8", errors="ignore")).hexdigest()
     return FingerprintResult(

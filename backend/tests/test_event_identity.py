@@ -332,3 +332,167 @@ def test_event_scope_queries_in_batches_without_a_cap(monkeypatch) -> None:
     first_filter = queries[0][0]["bool"]["filter"]
     assert first_filter[0] == {"term": {"evidence_id": EVIDENCE_ID}}
     assert len(first_filter[1]["terms"]["stable_event_id"]) == 500
+
+
+def _log_line(line_number: int | None, message: str, *, second: str = "2026-11-19T15:50:35+00:00") -> dict:
+    event = {
+        "event_id": f"evt-{line_number}-{abs(hash(message)) % 10_000}",
+        "case_id": CASE_ID,
+        "evidence_id": EVIDENCE_ID,
+        "source_file": "[root]/private/var/log/install.log",
+        "@timestamp": second,
+        "artifact": {"type": "macos_logs", "parser": "macos_text_logs"},
+        "event": {"type": "log_entry"},
+        "message": message,
+    }
+    if line_number is not None:
+        event["raw"] = {"line_number": line_number}
+    return event
+
+
+def test_log_lines_of_the_same_second_get_different_ids() -> None:
+    """v1 gave every line of one log with the same second, type and host the
+    same id: detections on two of them were deduplicated into one."""
+    first = compute_event_fingerprint(_log_line(88345, "./postinstall: 'Info: Getting installed application locale'"))
+    second = compute_event_fingerprint(_log_line(88346, "./postinstall: 'Info: The installed app language obtained [MUI].'"))
+    assert first.stable_event_id != second.stable_event_id
+    assert first.components["locator_type"] == "file_line"
+    assert first.best_effort is False
+
+
+def test_lines_without_a_line_number_are_told_apart_by_their_text() -> None:
+    first = compute_event_fingerprint(_log_line(None, "sshd: Failed password for root"))
+    second = compute_event_fingerprint(_log_line(None, "sshd: Failed password for admin"))
+    again = compute_event_fingerprint(_log_line(None, "sshd: Failed password for root"))
+    assert first.best_effort is True
+    assert first.stable_event_id != second.stable_event_id
+    assert first.stable_event_id == again.stable_event_id
+
+
+def test_events_with_a_record_of_their_own_keep_their_id() -> None:
+    """Only events with no locator change id in v2; an EVTX record does not."""
+    result = compute_event_fingerprint(_evtx_event(event_id="evt-1"))
+    assert result.components["locator_type"] == "evtx_record"
+    assert "message_digest" not in result.components
+
+
+def test_baseline_moves_links_to_the_id_the_event_will_have_once_reindexed(monkeypatch) -> None:
+    """An event indexed with an older fingerprint gets a new stable id when
+    re-indexed: the baseline computes it from the old event, so detections and
+    bookmarks follow it instead of losing their link."""
+    db, evidence = _evidence_session()
+    event = _log_line(12, "zsh: echo payload | base64 -D | zsh")
+    event["stable_event_id"] = "old-v1-id"  # as stored by the previous version
+    detection = _builtin(db, rule="Built-in: Encoded Payload Executed", event_id=event["event_id"], stable_id="old-v1-id", fingerprint="fp-1", status="new")
+    bookmark = TimelineBookmark(case_id=CASE_ID, event_id=event["event_id"], stable_event_id="old-v1-id", title="Key", timestamp=datetime(2026, 11, 19, 15, 50, tzinfo=UTC), remap_status="current")
+    db.add(bookmark)
+    db.commit()
+
+    _patch_lookups(monkeypatch, [{"id": event["event_id"], **event}])
+    baseline = reconciliation.capture_reprocess_baseline(db, evidence)
+
+    expected = compute_event_fingerprint({key: value for key, value in event.items() if key != "stable_event_id"}).stable_event_id
+    db.refresh(detection)
+    db.refresh(bookmark)
+    assert detection.matched_stable_event_id == expected
+    assert bookmark.stable_event_id == expected
+    assert baseline["bookmark_ids_in_evidence"] == [str(bookmark.id)]
+
+
+def test_reprocessing_one_evidence_leaves_other_evidences_bookmarks_alone(monkeypatch) -> None:
+    db, evidence = _evidence_session()
+    own = apply_event_fingerprint(_evtx_event(event_id="own-old", record_id=1))
+    own_bookmark = TimelineBookmark(case_id=CASE_ID, event_id="own-old", stable_event_id=own["stable_event_id"], title="Own", timestamp=datetime(2026, 5, 20, 8, 0, tzinfo=UTC), remap_status="current")
+    gone_bookmark = TimelineBookmark(case_id=CASE_ID, event_id="gone-old", stable_event_id="gone-stable", title="Gone", timestamp=datetime(2026, 5, 20, 8, 0, tzinfo=UTC), remap_status="current")
+    other_bookmark = TimelineBookmark(case_id=CASE_ID, event_id="other-evidence-evt", stable_event_id="other-stable", title="Other", timestamp=datetime(2026, 5, 20, 8, 0, tzinfo=UTC), remap_status="current")
+    db.add_all([own_bookmark, gone_bookmark, other_bookmark])
+    db.commit()
+    evidence.metadata_json = {"reconciliation_baseline": {"bookmark_ids_in_evidence": [str(own_bookmark.id), str(gone_bookmark.id)]}}
+    db.commit()
+
+    new_own = apply_event_fingerprint(_evtx_event(event_id="own-new", record_id=1))
+    _patch_lookups(monkeypatch, [{"id": "own-new", **new_own}])
+    reconciliation.reconcile_reprocessed_evidence(db, evidence)
+
+    for row in (own_bookmark, gone_bookmark, other_bookmark):
+        db.refresh(row)
+    assert own_bookmark.event_id == "own-new"
+    assert own_bookmark.remap_status == "remapped"
+    assert gone_bookmark.remap_status == "stale"
+    assert other_bookmark.remap_status == "current"
+    assert other_bookmark.event_id == "other-evidence-evt"
+
+
+def test_evtxecmd_records_are_located_by_their_record_number() -> None:
+    """EvtxECmd keeps the record number in windows.record_number; v1 missed it
+    and fell back to a process locator shared by records of the same second."""
+    def record(number: str) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "many-events-system.evtx",
+            "@timestamp": "2016-08-18T16:56:48.190328Z",
+            "artifact": {"type": "windows_event", "parser": "evtxecmd_csv"},
+            "event": {"type": "event_id_19"},
+            "windows": {"event_id": 19, "channel": "System", "record_number": number},
+            "process": {"entity_id": "security:a75962df"},
+        }
+    first, second = compute_event_fingerprint(record("1")), compute_event_fingerprint(record("2"))
+    assert first.components["locator_type"] == "evtx_record"
+    assert first.stable_event_id != second.stable_event_id
+
+
+def test_log_messages_of_one_process_in_the_same_instant_get_different_ids() -> None:
+    def message(text: str) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "logdata.LiveData.tracev3",
+            "@timestamp": "2026-11-28T08:27:01.044827Z",
+            "artifact": {"type": "macos_ul_sessions", "parser": "unifiedlog_iterator"},
+            "event": {"type": "log_entry"},
+            "process": {"path": "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow", "pid": 421},
+            "raw": {"message": text},
+            "message": text,
+        }
+    first = compute_event_fingerprint(message("-[PersistentAppsSupport persistentAppTriggerStart] | enter"))
+    second = compute_event_fingerprint(message("-[ApplicationManager continueLoginAfterDesktopReadyIsRegistered] | exiting"))
+    assert first.components["locator_type"] == "process_start"
+    assert first.stable_event_id != second.stable_event_id
+
+
+def test_the_same_command_on_two_history_lines_gets_two_ids() -> None:
+    def line(number: int) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "[root]/Users/a/.zsh_history",
+            "@timestamp": "2025-04-15T14:39:25Z",
+            "artifact": {"type": "linux_shell_history", "parser": "shell_history"},
+            "event": {"type": "command"},
+            "process": {"command_line": "ls"},
+            "raw": {"line_number": number, "command": "ls"},
+            "message": "ls",
+        }
+    assert compute_event_fingerprint(line(1)).stable_event_id != compute_event_fingerprint(line(3)).stable_event_id
+    assert compute_event_fingerprint(line(1)).stable_event_id == compute_event_fingerprint(line(1)).stable_event_id
+
+
+def test_records_with_the_same_url_and_time_are_told_apart_by_position_or_visit() -> None:
+    def media(line: int) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "knowledgeC.db",
+            "@timestamp": "2026-11-06T13:28:16Z",
+            "artifact": {"type": "macos_knowledgec", "parser": "knowledgec"},
+            "event": {"type": "media_usage"},
+            "url": {"full": "https://www.youtube.com/watch?v=x"},
+            "raw": {"line_number": line},
+        }
+
+    def visit(visit_id: int) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "History",
+            "@timestamp": "2026-08-03T20:02:19Z",
+            "artifact": {"type": "browser", "parser": "sqlite_chromium"},
+            "event": {"type": "visit"},
+            "browser": {"url": "https://example.test/"},
+            "raw": {"raw_visit_id": visit_id},
+        }
+
+    assert compute_event_fingerprint(media(235504)).stable_event_id != compute_event_fingerprint(media(235505)).stable_event_id
+    assert compute_event_fingerprint(visit(53353)).components["locator_type"] == "url_time"
+    assert compute_event_fingerprint(visit(53353)).stable_event_id != compute_event_fingerprint(visit(53354)).stable_event_id

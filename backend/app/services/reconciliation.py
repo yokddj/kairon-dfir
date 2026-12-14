@@ -9,7 +9,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.core.opensearch import get_events_index, get_opensearch_client, index_exists, iter_case_events
-from app.ingest.fingerprints import compute_event_fingerprint
+from app.ingest.fingerprints import FINGERPRINT_VERSION, compute_event_fingerprint
 from app.models.detection_result import DetectionResult
 from app.models.evidence import Evidence
 from app.models.finding import Finding
@@ -125,39 +125,54 @@ def _stable_event_id_for_event(event: dict[str, Any]) -> str | None:
         return None
 
 
+def _current_stable_event_id(event: dict[str, Any]) -> str | None:
+    """The id the event will have once re-indexed: computed again with the
+    current fingerprint, not read from the stored one, so what points to an
+    event follows it across a fingerprint version change."""
+    document = {key: value for key, value in event.items() if key != "id"}
+    try:
+        return compute_event_fingerprint(document).stable_event_id
+    except Exception:  # noqa: BLE001
+        return _stable_event_id_for_event(event)
+
+
 def capture_reprocess_baseline(db: Session, evidence: Evidence) -> dict[str, Any]:
     """Record, before a reprocess deletes the evidence's events, the stable id
-    of every event the case's bookmarks, detections and findings point to, and
-    the analyst's status of each detection. Only those events are read."""
+    each event the case's bookmarks, detections and findings point to will have
+    once re-indexed, which bookmarks belong to this evidence, and the analyst's
+    status of each detection. Only those events are read."""
     bookmarks = db.query(TimelineBookmark).filter(TimelineBookmark.case_id == evidence.case_id).all()
     detections = db.query(DetectionResult).filter(DetectionResult.case_id == evidence.case_id, DetectionResult.evidence_id == evidence.id).all()
     findings = db.query(Finding).filter(Finding.case_id == evidence.case_id).all()
 
     wanted: set[str] = set()
-    wanted.update(str(bookmark.event_id) for bookmark in bookmarks if bookmark.event_id and not bookmark.stable_event_id)
-    wanted.update(str(detection.event_id) for detection in detections if detection.event_id and not detection.matched_stable_event_id)
+    wanted.update(str(bookmark.event_id) for bookmark in bookmarks if bookmark.event_id)
+    wanted.update(str(detection.event_id) for detection in detections if detection.event_id)
     for finding in findings:
-        if finding.related_event_ids and not getattr(finding, "related_stable_event_ids", None):
-            wanted.update(str(event_id) for event_id in finding.related_event_ids if event_id)
+        wanted.update(str(event_id) for event_id in (finding.related_event_ids or []) if event_id)
 
     event_map: dict[str, str] = {}
     for event in _event_scope(evidence.case_id, evidence.id, "event_id", wanted) if wanted else []:
-        stable_id = _stable_event_id_for_event(event)
+        stable_id = _current_stable_event_id(event)
         if not stable_id:
             continue
         for technical_id in {str(event.get("id") or "").strip(), str(event.get("event_id") or "").strip()}:
             if technical_id:
                 event_map[technical_id] = stable_id
 
+    # A case's bookmarks may point to any of its evidences: only those whose
+    # event is in this one are reconciled after its reprocess.
+    bookmark_ids_in_evidence: list[str] = []
     for bookmark in bookmarks:
-        if bookmark.event_id in event_map and not bookmark.stable_event_id:
+        if bookmark.event_id in event_map:
             bookmark.stable_event_id = event_map[bookmark.event_id]
             bookmark.remap_status = "current"
+            bookmark_ids_in_evidence.append(str(bookmark.id))
 
     detection_status_by_fingerprint: dict[str, dict[str, Any]] = {}
     for detection in detections:
-        if detection.event_id and not detection.matched_stable_event_id:
-            detection.matched_stable_event_id = event_map.get(str(detection.event_id))
+        if detection.event_id and str(detection.event_id) in event_map:
+            detection.matched_stable_event_id = event_map[str(detection.event_id)]
         if detection.dedup_fingerprint:
             detection_status_by_fingerprint[str(detection.dedup_fingerprint)] = {
                 "status": detection.status,
@@ -165,14 +180,23 @@ def capture_reprocess_baseline(db: Session, evidence: Evidence) -> dict[str, Any
             }
 
     for finding in findings:
-        if finding.related_event_ids and not getattr(finding, "related_stable_event_ids", None):
-            finding.related_stable_event_ids = [event_map.get(str(event_id), str(event_id)) for event_id in (finding.related_event_ids or []) if event_id]
+        event_ids = [str(event_id) for event_id in (finding.related_event_ids or []) if event_id]
+        if not event_ids:
+            continue
+        previous = [str(item) for item in (getattr(finding, "related_stable_event_ids", None) or [])]
+        if previous and not any(event_id in event_map for event_id in event_ids):
+            continue
+        finding.related_stable_event_ids = [
+            event_map.get(event_id) or (previous[index] if index < len(previous) else event_id)
+            for index, event_id in enumerate(event_ids)
+        ]
 
     db.commit()
     return {
         "looked_up_event_count": len(wanted),
         "stable_event_ids": sorted(set(event_map.values())),
         "old_event_id_to_stable_event_id": event_map,
+        "bookmark_ids_in_evidence": bookmark_ids_in_evidence,
         "detection_status_by_fingerprint": detection_status_by_fingerprint,
         "bookmark_count": len(bookmarks),
     }
@@ -210,20 +234,25 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
 
     key_events_remapped = 0
     key_events_stale = 0
+    bookmarks_in_evidence = {str(item) for item in (baseline.get("bookmark_ids_in_evidence") or [])}
     for bookmark in bookmarks:
-        stable_id = str(bookmark.stable_event_id or "").strip() or (baseline.get("old_event_id_to_stable_event_id") or {}).get(str(bookmark.event_id))
+        stable_id = str(bookmark.stable_event_id or "").strip() or old_to_stable.get(str(bookmark.event_id))
         if not stable_id:
             continue
-        bookmark.stable_event_id = stable_id
         current = stable_to_current.get(stable_id)
         if current:
+            bookmark.stable_event_id = stable_id
             if bookmark.event_id != current["event_id"]:
                 key_events_remapped += 1
+                bookmark.remap_status = "remapped"
+            else:
+                bookmark.remap_status = "current"
             bookmark.event_id = current["event_id"]
-            bookmark.remap_status = "remapped" if (baseline.get("old_event_id_to_stable_event_id") or {}).get(str(bookmark.event_id)) != current["event_id"] else "current"
-        else:
+        elif str(bookmark.id) in bookmarks_in_evidence:
+            # Its event was in this evidence and is not there any more.
             bookmark.remap_status = "stale"
             key_events_stale += 1
+        # Otherwise the bookmark points to another evidence of the case: left as is.
 
     matched_existing = 0
     detections_created = 0
@@ -313,7 +342,7 @@ def reconcile_reprocessed_evidence(db: Session, evidence: Evidence) -> dict[str,
     identity_report = {
         "case_id": evidence.case_id,
         "evidence_id": evidence.id,
-        "fingerprint_version": "v1",
+        "fingerprint_version": FINGERPRINT_VERSION,
         "event_count": stats["event_count"],
         "events_with_stable_id": stats["events_with_stable_id"],
         "events_missing_stable_id": max(stats["event_count"] - stats["docs_with_stable_id"], 0),

@@ -214,7 +214,10 @@ Check:
 
 Key points:
 
-- `event_id` can change after a reprocess
+- `event_id` changes at every reprocess; `stable_event_id` is the event's lasting identity, built from its evidence, artifact type, parser, source file, time, type and host plus a locator (the event log record number, path, registry value, URL, process) and, when the parser records them, the record's line or list position and a browser visit's id. Two events of one evidence with the same `stable_event_id` are treated as the same event.
+- A log line or message (no locator, `fingerprint_best_effort` in its data quality, or only its process) is also told apart by a digest of its source text. Before fingerprint v2 (2026-12) events of the same second could share one id (log lines, unified log messages of one process, shell history lines, EvtxECmd records, KnowledgeC rows or browser visits of one URL) and their detections were deduplicated into one; re-index such evidence to separate them.
+- Before deleting the old events, a reprocess records the id each event that a detection, bookmark or finding points to will have once re-indexed (computed with the current fingerprint, so a fingerprint version change does not break the links). After it, reconciliation moves each one to its event's new `event_id`. A detection whose event is gone is archived (`stale`) or, after a Usable search re-index, marked `stale_event_link`; a bookmark becomes `stale`. Bookmarks on another evidence of the case are not touched.
+- `reconciliation_report.events_looked_up` is how many events were looked up; reconciliation reads only those, never the whole evidence.
 
 ## Reprocess parses something different from the first time
 
@@ -223,11 +226,8 @@ Check the evidence's `ingest_plan`. The recommended mode is `Use previous parser
 If `Full rediscovery` is used, the app may discover and select a different set of candidates. This is expected, and the UI warns about it before launching the reprocess.
 
 If old evidence has no `ingest_plan`, the UI will show that no previous plan exists and will ask to use rediscovery or manual selection.
-- `stable_event_id` is the logical identity used by v1 reconciliation
-- findings and detections must preserve state using stable fingerprints
-- key events should move to `current` or `remapped`; if no equivalent is found, they remain `stale`
 
-If an artifact changed too much between exports:
+If an artifact changed too much between exports (the same collection taken again, not the same file re-indexed):
 
 - the fingerprint may change
 - reconciliation may create a new object instead of reusing the previous one
