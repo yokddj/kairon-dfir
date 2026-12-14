@@ -8,7 +8,12 @@ import re
 from typing import Any
 
 
-FINGERPRINT_VERSION = "v1"
+# v2: an event with no record of its own (a text log line) is told apart by
+# its line number and a digest of its message. In v1 every line of one log
+# file with the same second, type and host had the same id, so detections on
+# two of them were deduplicated into one and a re-index could relink a
+# detection or bookmark to another line. Other events keep their v1 id.
+FINGERPRINT_VERSION = "v2"
 _EXTRACTED_PATH_RE = re.compile(r"^.*?[/\\](?:extracted|staging)[/\\]", re.IGNORECASE)
 _WINDOWS_DRIVE_RE = re.compile(r"^[a-zA-Z]:[/\\]")
 
@@ -142,7 +147,18 @@ def _event_locator(payload: dict[str, Any]) -> tuple[str | None, str | None]:
             ]
         )
 
+    line_number = _first_non_empty(payload, "raw.line_number", "macos.line_number", "linux.line_number", "log.line_number")
+    if line_number not in (None, "") and str(line_number).strip() not in {"", "0", "None"}:
+        return "file_line", str(line_number).strip()
+
     return None, None
+
+
+def _message_digest(payload: dict[str, Any]) -> str | None:
+    message = _first_non_empty(payload, "message", "raw.message", "raw_summary")
+    if message in (None, ""):
+        return None
+    return hashlib.sha256(str(message).encode("utf-8", errors="ignore")).hexdigest()
 
 
 def compute_event_fingerprint(event: dict[str, Any]) -> FingerprintResult:
@@ -194,6 +210,9 @@ def compute_event_fingerprint(event: dict[str, Any]) -> FingerprintResult:
     best_effort = not bool(locator_value)
     if best_effort:
         components["best_effort"] = True
+    if best_effort or locator_type == "file_line":
+        # Lines of one log in the same second differ only by their text.
+        components["message_digest"] = _message_digest(event)
     material = json.dumps(components, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
     digest = hashlib.sha256(material.encode("utf-8", errors="ignore")).hexdigest()
     return FingerprintResult(
