@@ -421,3 +421,78 @@ def test_reprocessing_one_evidence_leaves_other_evidences_bookmarks_alone(monkey
     assert gone_bookmark.remap_status == "stale"
     assert other_bookmark.remap_status == "current"
     assert other_bookmark.event_id == "other-evidence-evt"
+
+
+def test_evtxecmd_records_are_located_by_their_record_number() -> None:
+    """EvtxECmd keeps the record number in windows.record_number; v1 missed it
+    and fell back to a process locator shared by records of the same second."""
+    def record(number: str) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "many-events-system.evtx",
+            "@timestamp": "2016-08-18T16:56:48.190328Z",
+            "artifact": {"type": "windows_event", "parser": "evtxecmd_csv"},
+            "event": {"type": "event_id_19"},
+            "windows": {"event_id": 19, "channel": "System", "record_number": number},
+            "process": {"entity_id": "security:a75962df"},
+        }
+    first, second = compute_event_fingerprint(record("1")), compute_event_fingerprint(record("2"))
+    assert first.components["locator_type"] == "evtx_record"
+    assert first.stable_event_id != second.stable_event_id
+
+
+def test_log_messages_of_one_process_in_the_same_instant_get_different_ids() -> None:
+    def message(text: str) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "logdata.LiveData.tracev3",
+            "@timestamp": "2026-11-28T08:27:01.044827Z",
+            "artifact": {"type": "macos_ul_sessions", "parser": "unifiedlog_iterator"},
+            "event": {"type": "log_entry"},
+            "process": {"path": "/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow", "pid": 421},
+            "raw": {"message": text},
+            "message": text,
+        }
+    first = compute_event_fingerprint(message("-[PersistentAppsSupport persistentAppTriggerStart] | enter"))
+    second = compute_event_fingerprint(message("-[ApplicationManager continueLoginAfterDesktopReadyIsRegistered] | exiting"))
+    assert first.components["locator_type"] == "process_start"
+    assert first.stable_event_id != second.stable_event_id
+
+
+def test_the_same_command_on_two_history_lines_gets_two_ids() -> None:
+    def line(number: int) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "[root]/Users/a/.zsh_history",
+            "@timestamp": "2025-04-15T14:39:25Z",
+            "artifact": {"type": "linux_shell_history", "parser": "shell_history"},
+            "event": {"type": "command"},
+            "process": {"command_line": "ls"},
+            "raw": {"line_number": number, "command": "ls"},
+            "message": "ls",
+        }
+    assert compute_event_fingerprint(line(1)).stable_event_id != compute_event_fingerprint(line(3)).stable_event_id
+    assert compute_event_fingerprint(line(1)).stable_event_id == compute_event_fingerprint(line(1)).stable_event_id
+
+
+def test_records_with_the_same_url_and_time_are_told_apart_by_position_or_visit() -> None:
+    def media(line: int) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "knowledgeC.db",
+            "@timestamp": "2026-11-06T13:28:16Z",
+            "artifact": {"type": "macos_knowledgec", "parser": "knowledgec"},
+            "event": {"type": "media_usage"},
+            "url": {"full": "https://www.youtube.com/watch?v=x"},
+            "raw": {"line_number": line},
+        }
+
+    def visit(visit_id: int) -> dict:
+        return {
+            "case_id": CASE_ID, "evidence_id": EVIDENCE_ID, "source_file": "History",
+            "@timestamp": "2026-08-03T20:02:19Z",
+            "artifact": {"type": "browser", "parser": "sqlite_chromium"},
+            "event": {"type": "visit"},
+            "browser": {"url": "https://example.test/"},
+            "raw": {"raw_visit_id": visit_id},
+        }
+
+    assert compute_event_fingerprint(media(235504)).stable_event_id != compute_event_fingerprint(media(235505)).stable_event_id
+    assert compute_event_fingerprint(visit(53353)).components["locator_type"] == "url_time"
+    assert compute_event_fingerprint(visit(53353)).stable_event_id != compute_event_fingerprint(visit(53354)).stable_event_id
