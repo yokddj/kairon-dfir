@@ -1,3 +1,4 @@
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 from datetime import UTC, datetime
@@ -750,7 +751,8 @@ def test_delete_external_evidence_does_not_delete_source_folder(monkeypatch, tmp
     assert source_dir.exists()
 
 
-def test_reprocess_previous_selection_returns_run_id_without_sync_cleanup(monkeypatch, tmp_path: Path):
+@pytest.mark.parametrize("ingest_mode", ["full_forensic", "usable_search"])
+def test_reprocess_previous_selection_returns_run_id_without_sync_cleanup(monkeypatch, tmp_path: Path, ingest_mode: str):
     _patch_allowed_roots(monkeypatch, tmp_path)
     evidence = Evidence(
         id="ev-1",
@@ -818,12 +820,21 @@ def test_reprocess_previous_selection_returns_run_id_without_sync_cleanup(monkey
 
     result = routes_evidence.reprocess_evidence(
         "ev-1",
-        routes_evidence.ReprocessEvidenceRequest(mode="previous_selection", parser_options={}, preserve_analyst_state=True),
+        routes_evidence.ReprocessEvidenceRequest(mode="previous_selection", parser_options={}, preserve_analyst_state=True, ingest_mode=ingest_mode),
         db,
     )
 
     assert result["status"] == "queued"
     assert result["mode"] == "previous_selection"
+    # Both depths keep the analyst's state: usable search does not run the
+    # rules again, so reconciliation must move its kept detections to the new
+    # event ids (it used to be switched off there, leaving dead links).
+    cleanup = evidence.metadata_json["reprocess_cleanup_pending"]
+    if ingest_mode == "usable_search":
+        assert cleanup["stale_detection_statuses"] == []
+        assert cleanup["detection_cleanup_reason"] == "usable_search_skip_detections"
+    else:
+        assert cleanup["stale_detection_statuses"] == ["new", "open", "stale"]
     assert result["run_id"].startswith("ingest-")
     assert enqueue_calls == ["ev-1"]
     assert evidence.metadata_json["artifact_retry_runs"] == [{"run_id": "retry-1"}]
