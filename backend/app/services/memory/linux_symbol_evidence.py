@@ -358,11 +358,14 @@ def _convert_vol2_profile(
 
     The ISF is not written next to the staged profile: that directory is a
     host bind mount the backend writes as root, and whether this worker can
-    write there depends on how the host prepared it. backend_temp_dir is the
-    worker's own tmpfs, always writable by it, and the ISF only has to live
-    until import_linux_isf() has copied it into the cache.
+    write there depends on how the host prepared it. It goes to a private
+    file in the system temporary directory instead (/tmp, the worker's own
+    tmpfs, sticky and world-writable; /app/data/tmp is mounted root-only
+    there), which only has to live until import_linux_isf() has copied it
+    into the cache.
     """
     import json
+    import os
     import sys
     import tempfile
 
@@ -377,12 +380,12 @@ def _convert_vol2_profile(
     except Exception:  # noqa: BLE001
         return None, STATUS_VALIDATION_FAILED, "The memory image could not be opened to check the profile against it."
     try:
-        output_dir = Path(getattr(settings, "backend_temp_dir", None) or tempfile.gettempdir()) / "linux-vol2-isf"
-        output_dir.mkdir(parents=True, exist_ok=True)
+        handle, name = tempfile.mkstemp(prefix="linux-vol2-isf-", suffix=".json")
     except OSError as exc:
-        logger.warning("volatility 2 profile conversion cannot create its output directory: %s", exc)
-        return None, STATUS_VALIDATION_FAILED, _server_side_failure("its temporary directory could not be created")
-    output = output_dir / f"{profile_path.stem}.json"
+        logger.warning("volatility 2 profile conversion cannot create its output file: %s", exc)
+        return None, STATUS_VALIDATION_FAILED, _server_side_failure("its temporary file could not be created")
+    os.close(handle)
+    output = Path(name)
     argv = [sys.executable, "-m", "app.services.memory.linux_vol2_profile", str(profile_path), str(image_path), banner, str(output)]
     try:
         result = run_isolated(argv, timeout_seconds=VOL2_CONVERSION_TIMEOUT_SECONDS, termination_grace_seconds=5)

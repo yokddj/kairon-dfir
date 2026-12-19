@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+import tempfile
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -723,7 +724,9 @@ class TestVolatility2Profile:
         settings = _isf_settings(cache_root)
         settings.backend_data_dir = data_dir
         settings.allowed_evidence_roots = []
-        settings.backend_temp_dir = tmp_path / "worker-tmp"
+        worker_tmp = tmp_path / "worker-tmp"
+        worker_tmp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(worker_tmp))
         _patch_settings(monkeypatch, settings)
         staging_dir = tmp_path / "staging"
         staging_dir.mkdir()
@@ -777,7 +780,7 @@ class TestVolatility2Profile:
         db.refresh(job)
         assert job.status == STATUS_VALID, job.reason
         assert get_linux_symbol_link(db, evidence.id) is not None
-        assert list((tmp_path / "worker-tmp" / "linux-vol2-isf").iterdir()) == []
+        assert list((tmp_path / "worker-tmp").iterdir()) == []
         # The staged upload could not be deleted; the log says why and what to fix.
         assert staging.exists()
         cleanup = [r.getMessage() for r in caplog.records if "failed to clean up" in r.getMessage()]
@@ -788,15 +791,17 @@ class TestVolatility2Profile:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
     ) -> None:
         db, evidence, cache_root, staging = self._setup(tmp_path, monkeypatch)
-        output_dir = tmp_path / "worker-tmp" / "linux-vol2-isf"
-        output_dir.mkdir(parents=True)
-        output_dir.chmod(0o555)
+        real_mkstemp = tempfile.mkstemp
+
+        def _read_only_mkstemp(*args, **kwargs):
+            handle, name = real_mkstemp(*args, **kwargs)
+            os.chmod(name, 0o400)  # the converter subprocess cannot write it: EACCES
+            return handle, name
+
+        monkeypatch.setattr(tempfile, "mkstemp", _read_only_mkstemp)
         job = create_linux_symbol_validation_job(db, evidence, staging_path=staging)
-        try:
-            with caplog.at_level(logging.WARNING, logger="app.services.memory.linux_symbol_evidence"):
-                execute_linux_symbol_validation(job.id, db=db)
-        finally:
-            output_dir.chmod(0o755)
+        with caplog.at_level(logging.WARNING, logger="app.services.memory.linux_symbol_evidence"):
+            execute_linux_symbol_validation(job.id, db=db)
 
         db.refresh(job)
         assert job.status == STATUS_VALIDATION_FAILED
@@ -804,6 +809,7 @@ class TestVolatility2Profile:
         assert "could not be converted" not in job.reason
         assert any("PermissionError" in r.getMessage() for r in caplog.records)
         assert not staging.exists()
+        assert list((tmp_path / "worker-tmp").iterdir()) == []
         assert list((cache_root / "symbols" / "linux").iterdir()) == []
 
     def test_a_crashed_converter_logs_its_stderr_and_blames_the_server(
