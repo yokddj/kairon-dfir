@@ -54,6 +54,29 @@ Kernel hook checks compare handler addresses with the kernel's symbols. When mos
 - An ISF made by **dwarf2json before 0.8.0** names every anonymous member of a structure `unnamed_field_0`, so all but one of a union's anonymous structs are lost (`struct page`'s `mapping` and `index` among them). Processes, network, files lists and most checks work, but retrieving file contents and the hidden-module check cannot. Kairon says so when the ISF is accepted and when a retrieval fails; regenerate the ISF with dwarf2json 0.8 or later to fix it.
 - A **Volatility 2 profile** describes only the structures its `module.dwarf` defines. If it only declares `struct mnt_namespace` (as old profiles do), the mounted filesystems cannot be walked and the Files list and Retrieve file are unavailable on that image.
 
+## Troubleshooting
+
+### The staging folder needs the shared group
+
+The backend stages an upload in the host's `data/linux-symbol-staging` (mounted in both containers); the memory worker, which runs as UID 10001 with the supplementary group `MEMORY_EVIDENCE_SHARED_GID` from `.env`, reads it and deletes it once validated. Like `data/memory-output`, the folder must belong to that group with mode 2770; `./scripts/setup.sh` prepares it when memory analysis is on (new installation, `--upgrade` and `--set-memory on`).
+
+On Linux with Docker Engine (WSL2 included), Docker creates a missing bind-mount folder as `root:root` 755. If that happened before setup prepared it, setup stops and prints the fix. Either command works; then run setup again:
+
+```bash
+gid=$(grep '^MEMORY_EVIDENCE_SHARED_GID=' .env | cut -d= -f2)
+sudo chgrp "$gid" data/linux-symbol-staging && sudo chmod 2770 data/linux-symbol-staging
+# or give the folder to your own user:
+sudo chown -R "$(id -u):$(id -g)" data/linux-symbol-staging
+```
+
+Never give these folders to UID 10001 on the host: that breaks Docker Desktop's bind mounts on macOS.
+
+Without the group the conversion still works (the worker writes the ISF to its own temporary storage), but the worker cannot delete the staged upload: its log reports `failed to clean up Linux ISF staging file ... Permission denied`, and uploads pile up in the folder.
+
+### Server-side failures
+
+When the conversion or validation fails because of the server rather than the file (permission denied, a missing file, a full disk, a converter that crashed or was killed), the panel says *This is a problem on the server, not with the profile* and the memory worker's log (`docker compose logs memory-worker`) has the error. Uploading another profile will not help; fix the server and upload the same one again.
+
 ## Kernels before 2.6.29
 
 Kairon starts Linux plugins through `app.services.memory.volatility_legacy_linux`, which bridges two places where Volatility 3 assumes a newer kernel: process user and group ids are read from `task_struct` when there is no `task->cred`, and a listening IPv4 socket's destination is read from `inet_sock.daddr` when `sock_common` has no `skc_daddr`. On newer kernels nothing changes.

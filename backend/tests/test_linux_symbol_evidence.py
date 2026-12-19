@@ -24,6 +24,8 @@ Covers:
 """
 from __future__ import annotations
 
+import logging
+import os
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -721,6 +723,7 @@ class TestVolatility2Profile:
         settings = _isf_settings(cache_root)
         settings.backend_data_dir = data_dir
         settings.allowed_evidence_roots = []
+        settings.backend_temp_dir = tmp_path / "worker-tmp"
         _patch_settings(monkeypatch, settings)
         staging_dir = tmp_path / "staging"
         staging_dir.mkdir()
@@ -753,3 +756,71 @@ class TestVolatility2Profile:
         assert "System.map does not match" in job.reason
         assert not staging.exists() and not staging.with_suffix(".json").exists()
         assert list((cache_root / "symbols" / "linux").iterdir()) == []
+
+    # --- Linux + Docker Engine: data/linux-symbol-staging is a root-owned host
+    # directory the memory-worker (UID 10001) cannot write when setup did not
+    # give it the shared group. Conversion must not depend on that.
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+    def test_a_staging_directory_the_worker_cannot_write_still_converts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        db, evidence, cache_root, staging = self._setup(tmp_path, monkeypatch)
+        job = create_linux_symbol_validation_job(db, evidence, staging_path=staging)
+        staging.parent.chmod(0o555)
+        try:
+            with caplog.at_level(logging.WARNING, logger="app.services.memory.linux_symbol_evidence"):
+                execute_linux_symbol_validation(job.id, db=db)
+        finally:
+            staging.parent.chmod(0o755)
+
+        db.refresh(job)
+        assert job.status == STATUS_VALID, job.reason
+        assert get_linux_symbol_link(db, evidence.id) is not None
+        assert list((tmp_path / "worker-tmp" / "linux-vol2-isf").iterdir()) == []
+        # The staged upload could not be deleted; the log says why and what to fix.
+        assert staging.exists()
+        cleanup = [r.getMessage() for r in caplog.records if "failed to clean up" in r.getMessage()]
+        assert cleanup and "Permission denied" in cleanup[0] and "linux-symbol-staging" in cleanup[0]
+
+    @pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+    def test_an_unwritable_output_is_a_server_failure_not_a_bad_profile(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        db, evidence, cache_root, staging = self._setup(tmp_path, monkeypatch)
+        output_dir = tmp_path / "worker-tmp" / "linux-vol2-isf"
+        output_dir.mkdir(parents=True)
+        output_dir.chmod(0o555)
+        job = create_linux_symbol_validation_job(db, evidence, staging_path=staging)
+        try:
+            with caplog.at_level(logging.WARNING, logger="app.services.memory.linux_symbol_evidence"):
+                execute_linux_symbol_validation(job.id, db=db)
+        finally:
+            output_dir.chmod(0o755)
+
+        db.refresh(job)
+        assert job.status == STATUS_VALIDATION_FAILED
+        assert "not with the profile" in job.reason and "Permission denied" in job.reason
+        assert "could not be converted" not in job.reason
+        assert any("PermissionError" in r.getMessage() for r in caplog.records)
+        assert not staging.exists()
+        assert list((cache_root / "symbols" / "linux").iterdir()) == []
+
+    def test_a_crashed_converter_logs_its_stderr_and_blames_the_server(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from app.services.memory import subprocess_isolation as isolation_module
+
+        db, evidence, cache_root, staging = self._setup(tmp_path, monkeypatch)
+        job = create_linux_symbol_validation_job(db, evidence, staging_path=staging)
+        crashed = SimpleNamespace(returncode=1, stdout=b"", stderr=b"Traceback ...\nPermissionError: [Errno 13] Permission denied: '/app/data/x.json'")
+        monkeypatch.setattr(isolation_module, "run_isolated", lambda *args, **kwargs: crashed)
+
+        with caplog.at_level(logging.WARNING, logger="app.services.memory.linux_symbol_evidence"):
+            execute_linux_symbol_validation(job.id, db=db)
+
+        db.refresh(job)
+        assert job.status == STATUS_VALIDATION_FAILED
+        assert "exited with code 1" in job.reason and "not with the profile" in job.reason
+        failure = [r.getMessage() for r in caplog.records if "conversion failed" in r.getMessage()]
+        assert failure and "Errno 13" in failure[0]

@@ -241,6 +241,7 @@ describe("LinuxSymbolUploadPanel (Phase 3, async)", () => {
 
     const card = await screen.findByTestId("linux-symbol-result-unsupported");
     expect(card).toHaveTextContent("Unsupported symbol file.");
+    expect(card).toHaveTextContent("Volatility 2 Linux profile (.zip)");
     expect(screen.getByTestId("linux-symbol-choose-another")).toBeInTheDocument();
   });
 
@@ -253,7 +254,20 @@ describe("LinuxSymbolUploadPanel (Phase 3, async)", () => {
 
     const card = await screen.findByTestId("linux-symbol-result-validation-failed");
     expect(card).toHaveTextContent("Could not validate this symbol file.");
+    expect(card).toHaveTextContent("Linux ISF could not be parsed.");
     expect(screen.getByTestId("linux-symbol-choose-another")).toBeInTheDocument();
+  });
+
+  it("VALIDATION_FAILED on the server side: shows the worker's reason so a good profile is not blamed", async () => {
+    const reason =
+      "The server could not convert the profile: a file could not be read or written (Permission denied). This is a problem with the server's storage, not with the profile; the memory-worker log has the details.";
+    getLinuxSymbolValidationStatusMock.mockResolvedValue(statusResult({ status: "validation_failed", reason }));
+    renderPanel();
+    await selectAndSubmit();
+
+    const card = await screen.findByTestId("linux-symbol-result-validation-failed");
+    expect(screen.getByTestId("linux-symbol-result-reason")).toHaveTextContent("not with the profile");
+    expect(card).toHaveTextContent("Permission denied");
   });
 
   it("VALIDATION_FAILED (submit itself rejected, e.g. 409/422/403): shows the failure and allows choosing another file", async () => {

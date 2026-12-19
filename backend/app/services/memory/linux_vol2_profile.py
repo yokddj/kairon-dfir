@@ -29,6 +29,7 @@ Run as ``python -m app.services.memory.linux_vol2_profile <zip> <image>
 from __future__ import annotations
 
 import base64
+import errno
 import json
 import mmap
 import re
@@ -110,6 +111,20 @@ _RELEASE_FROM_BANNER = re.compile(r"^Linux version (\S+)")
 _RELEASE_FROM_DIR = re.compile(r"(?:linux-headers-|/lib/modules/)([^/\s>]+)")
 
 
+# A failure of the server's storage (permissions, missing files, a full or
+# read-only disk) rather than of the profile; the caller reports it as such.
+ENVIRONMENT_ERROR_CODE = "SYMBOL_CONVERSION_ENVIRONMENT_ERROR"
+_ENVIRONMENT_ERRNOS = {errno.EACCES, errno.EPERM, errno.ENOSPC, errno.EROFS, errno.EDQUOT, errno.EIO}
+
+
+def _environment_message(exc: OSError) -> str:
+    reason = exc.strerror or type(exc).__name__
+    return (
+        f"The server could not convert the profile: a file could not be read or written ({reason}). This is a"
+        " problem with the server's storage, not with the profile; the memory-worker log has the details."
+    )
+
+
 class Vol2ProfileError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -124,6 +139,8 @@ def extract_zipped_isf(zip_path: Path, output: Path) -> bool:
     try:
         archive = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError) as exc:
+        if isinstance(exc, (PermissionError, FileNotFoundError)) or getattr(exc, "errno", None) in _ENVIRONMENT_ERRNOS:
+            raise  # the server could not read the staged upload; the upload itself was never seen
         raise Vol2ProfileError("SYMBOL_UNSUPPORTED_FORMAT", "The file is not a zip archive.") from exc
     with archive:
         entries = [info for info in archive.infolist() if not info.is_dir()]
@@ -152,6 +169,8 @@ def read_profile(zip_path: Path) -> tuple[str, str, str]:
     try:
         archive = zipfile.ZipFile(zip_path)
     except (zipfile.BadZipFile, OSError) as exc:
+        if isinstance(exc, (PermissionError, FileNotFoundError)) or getattr(exc, "errno", None) in _ENVIRONMENT_ERRNOS:
+            raise  # the server could not read the staged upload; the upload itself was never seen
         raise Vol2ProfileError("SYMBOL_UNSUPPORTED_FORMAT", "The file is not a zip archive.") from exc
     with archive:
         entries = [info for info in archive.infolist() if not info.is_dir()]
@@ -525,14 +544,26 @@ def main(argv: list[str]) -> int:
             print(json.dumps({"ok": True, "zipped_isf": True}))
             return 0
         isf = convert_profile(Path(argv[1]), Path(argv[2]), argv[3])
+        Path(argv[4]).write_text(json.dumps(isf), encoding="utf-8")
     except Vol2ProfileError as exc:
         print(json.dumps({"ok": False, "code": exc.code, "message": exc.message}))
+        return 0
+    except (PermissionError, FileNotFoundError, IsADirectoryError, NotADirectoryError) as exc:
+        # The server's storage, not the profile: say so, so the analyst is not told the profile is bad.
+        print(json.dumps({"ok": False, "code": ENVIRONMENT_ERROR_CODE, "message": _environment_message(exc)}))
+        print(repr(exc), file=sys.stderr)
+        return 0
+    except OSError as exc:
+        if exc.errno in _ENVIRONMENT_ERRNOS:
+            print(json.dumps({"ok": False, "code": ENVIRONMENT_ERROR_CODE, "message": _environment_message(exc)}))
+        else:
+            print(json.dumps({"ok": False, "code": "SYMBOL_PARSE_FAILED", "message": "The Volatility 2 profile could not be converted."}))
+        print(repr(exc), file=sys.stderr)
         return 0
     except Exception as exc:  # noqa: BLE001
         print(json.dumps({"ok": False, "code": "SYMBOL_PARSE_FAILED", "message": "The Volatility 2 profile could not be converted."}))
         print(repr(exc), file=sys.stderr)
         return 0
-    Path(argv[4]).write_text(json.dumps(isf), encoding="utf-8")
     print(json.dumps({"ok": True, "kernel_release": isf["metadata"]["linux"]["kernel_release"], "types": len(isf["user_types"]), "symbols": len(isf["symbols"])}))
     return 0
 
