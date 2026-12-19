@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests for scripts/prepare_memory_storage_permissions.sh -- the host-side
 # preparation of Memory's bind-mounted directories (data/evidence,
-# data/memory-output). Covers the macOS bind-mount ownership bug: a
+# data/memory-output, data/linux-symbol-staging). Covers the macOS bind-mount ownership bug: a
 # host-side chown of the mount source to the container's UID (10001)
 # breaks Docker Desktop's own bind-mount management and requires root,
 # so this script must only ever chgrp/chmod, never chown a directory's
@@ -26,7 +26,7 @@ echo ""
 #        setgid + group-writable, owner unchanged. ---------------------
 case_dir="$TMPDIR/case1"
 mkdir -p "$case_dir"
-MEMORY_EVIDENCE_HOST_ROOT="$case_dir/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir/memory-output" \
+MEMORY_EVIDENCE_HOST_ROOT="$case_dir/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir/memory-output" MEMORY_SYMBOL_STAGING_HOST_ROOT="$case_dir/linux-symbol-staging" \
   sh "$TARGET" >/dev/null 2>&1
 if [[ -d "$case_dir/memory-output" ]] && [[ -O "$case_dir/memory-output" ]]; then
   ok "missing directory is created and owned by the current user"
@@ -40,8 +40,20 @@ else
   bad "memory-output ends up setgid + group-writable (2770), no other access ($mode)"
 fi
 
+mode="$(ls -ld "$case_dir/linux-symbol-staging" 2>/dev/null | cut -c1-10)"
+if [[ "$mode" == "drwxrws---" ]] && [[ -O "$case_dir/linux-symbol-staging" ]]; then
+  ok "linux-symbol-staging is created owned by the current user, setgid + group-writable (2770)"
+else
+  bad "linux-symbol-staging is created owned by the current user, setgid + group-writable (2770) ($mode)"
+fi
+if [[ "$(ls -ldn "$case_dir/linux-symbol-staging" | awk '{print $4}')" == "$(id -g)" ]]; then
+  ok "linux-symbol-staging gets the shared group (default: the caller's primary GID)"
+else
+  bad "linux-symbol-staging gets the shared group (default: the caller's primary GID)"
+fi
+
 # --- 2. Idempotent repeated run. ---------------------------------------
-if MEMORY_EVIDENCE_HOST_ROOT="$case_dir/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir/memory-output" \
+if MEMORY_EVIDENCE_HOST_ROOT="$case_dir/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir/memory-output" MEMORY_SYMBOL_STAGING_HOST_ROOT="$case_dir/linux-symbol-staging" \
   sh "$TARGET" >/dev/null 2>&1; then
   ok "repeated run on an already-prepared directory succeeds (idempotent)"
 else
@@ -51,7 +63,7 @@ fi
 # --- 3. Existing directory already owned by the host user: succeeds. --
 case_dir2="$TMPDIR/case2"
 mkdir -p "$case_dir2/memory-output" "$case_dir2/evidence"
-if MEMORY_EVIDENCE_HOST_ROOT="$case_dir2/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir2/memory-output" \
+if MEMORY_EVIDENCE_HOST_ROOT="$case_dir2/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir2/memory-output" MEMORY_SYMBOL_STAGING_HOST_ROOT="$case_dir2/linux-symbol-staging" \
   sh "$TARGET" >/dev/null 2>&1; then
   ok "pre-existing, host-user-owned directory is accepted"
 else
@@ -111,7 +123,7 @@ mkdir -p "$case_dir4"
 gid_output="$TMPDIR/gid.out"
 set +e
 MEMORY_EVIDENCE_SHARED_GID=65534 \
-  MEMORY_EVIDENCE_HOST_ROOT="$case_dir4/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir4/memory-output" \
+  MEMORY_EVIDENCE_HOST_ROOT="$case_dir4/evidence" MEMORY_OUTPUT_HOST_ROOT="$case_dir4/memory-output" MEMORY_SYMBOL_STAGING_HOST_ROOT="$case_dir4/linux-symbol-staging" \
   sh "$TARGET" >"$gid_output" 2>&1
 gid_exit=$?
 set -e
@@ -221,6 +233,84 @@ if [[ "$normal_user_exit" -eq 3 ]] && grep -q "Expected owner: $(id -un)" "$norm
   ok "non-root conflict reports the real expected owner (not root, not a raw \$(id -un) of an elevated process)"
 else
   bad "non-root conflict reports the real expected owner (got): $(cat "$normal_user_output")"
+fi
+
+# --- 11. Linux + Docker Engine: data/linux-symbol-staging already exists
+#         as root:root (Docker created the bind-mount source before setup
+#         prepared it). An unprivileged operator cannot chgrp it: stop
+#         with the actionable sudo recovery, never fail silently. --------
+case_dir8="$TMPDIR/case8"
+mkdir -p "$case_dir8/linux-symbol-staging"
+chmod 755 "$case_dir8/linux-symbol-staging"
+root_output="$TMPDIR/root_staging.out"
+set +e
+PREPARE_MEMORY_STORAGE_PERMISSIONS_TEST=1 MEMORY_EVIDENCE_SHARED_GID=4242 bash -c '
+  . "'"$TARGET"'"
+  _running_as_root() { return 1; }
+  _is_owned_by_expected_user() { return 1; }
+  _dir_owner_uid() { echo "0"; }
+  _dir_owner_name() { echo "root"; }
+  prepare_shared_dir "'"$case_dir8"'/linux-symbol-staging" 2770
+' >"$root_output" 2>&1
+root_exit=$?
+set -e
+if [[ "$root_exit" -eq 3 ]] && grep -q "Current owner: root" "$root_output" \
+  && grep -q "Docker Engine created it as root" "$root_output" \
+  && grep -q "sudo chgrp \"4242\" \"$case_dir8/linux-symbol-staging\" && sudo chmod 2770" "$root_output" \
+  && grep -q "sudo chown -R" "$root_output"; then
+  ok "root:root linux-symbol-staging stops with the sudo recovery commands (chown, or chgrp + chmod 2770)"
+else
+  bad "root:root linux-symbol-staging stops with the sudo recovery commands (exit $root_exit): $(cat "$root_output")"
+fi
+
+# --- 12. The same root-owned directory after an administrator ran the
+#         chgrp + chmod recovery: accepted as it is (the containers can
+#         use it), so the next setup --upgrade does not demand a chown. -
+case_dir9="$TMPDIR/case9"
+mkdir -p "$case_dir9/linux-symbol-staging"
+chgrp "$(id -g)" "$case_dir9/linux-symbol-staging"
+chmod 2770 "$case_dir9/linux-symbol-staging"
+shared_output="$TMPDIR/shared_staging.out"
+set +e
+PREPARE_MEMORY_STORAGE_PERMISSIONS_TEST=1 MEMORY_EVIDENCE_SHARED_GID="$(id -g)" bash -c '
+  . "'"$TARGET"'"
+  _running_as_root() { return 1; }
+  _is_owned_by_expected_user() { return 1; }
+  _dir_owner_uid() { echo "0"; }
+  _dir_owner_name() { echo "root"; }
+  prepare_shared_dir "'"$case_dir9"'/linux-symbol-staging" 2770
+' >"$shared_output" 2>&1
+shared_exit=$?
+set -e
+if [[ "$shared_exit" -eq 0 ]] && grep -q "NOTE:.*already has group" "$shared_output" && ! grep -q "ERROR" "$shared_output"; then
+  ok "root-owned directory already shared (group + 2770) is accepted without a chown"
+else
+  bad "root-owned directory already shared (group + 2770) is accepted without a chown (exit $shared_exit): $(cat "$shared_output")"
+fi
+# ...but not when only the group is right and the mode is not.
+chmod 755 "$case_dir9/linux-symbol-staging"
+set +e
+PREPARE_MEMORY_STORAGE_PERMISSIONS_TEST=1 MEMORY_EVIDENCE_SHARED_GID="$(id -g)" bash -c '
+  . "'"$TARGET"'"
+  _running_as_root() { return 1; }
+  _is_owned_by_expected_user() { return 1; }
+  _dir_owner_uid() { echo "0"; }
+  _dir_owner_name() { echo "root"; }
+  prepare_shared_dir "'"$case_dir9"'/linux-symbol-staging" 2770
+' >/dev/null 2>&1
+half_exit=$?
+set -e
+if [[ "$half_exit" -eq 3 ]]; then
+  ok "root-owned directory with the shared group but mode 755 is still refused"
+else
+  bad "root-owned directory with the shared group but mode 755 is still refused (exit $half_exit)"
+fi
+
+# --- 13. setup.sh passes the staging root to this script. -------------
+if grep -A12 'Preparing memory storage permissions' "$SCRIPT_DIR/setup.sh" | grep -q 'MEMORY_SYMBOL_STAGING_HOST_ROOT="\$ROOT_DIR/data/linux-symbol-staging"'; then
+  ok "setup.sh passes data/linux-symbol-staging to the preparation"
+else
+  bad "setup.sh passes data/linux-symbol-staging to the preparation"
 fi
 
 echo ""

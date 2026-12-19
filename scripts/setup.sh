@@ -424,6 +424,7 @@ build_and_start() {
     MEMORY_EVIDENCE_SHARED_GID="$shared_gid" \
       MEMORY_EVIDENCE_HOST_ROOT="$ROOT_DIR/data/evidence" \
       MEMORY_OUTPUT_HOST_ROOT="$ROOT_DIR/data/memory-output" \
+      MEMORY_SYMBOL_STAGING_HOST_ROOT="$ROOT_DIR/data/linux-symbol-staging" \
       sh "$SCRIPT_DIR/prepare_memory_storage_permissions.sh"
   fi
 

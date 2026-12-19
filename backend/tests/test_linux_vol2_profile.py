@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import os
 import struct
 import subprocess
 import sys
@@ -247,6 +248,22 @@ def test_the_command_line_writes_the_isf_and_reports_errors_as_json(tmp_path):
     assert json.loads(out.read_text())["metadata"]["linux"]["kernel_release"] == "2.6.26-2-686"
     bad = subprocess.run([sys.executable, "-m", "app.services.memory.linux_vol2_profile", str(tmp_path / "out.json"), str(_raw_image(tmp_path)), BANNER, str(tmp_path / "x.json")], capture_output=True, check=True)
     assert json.loads(bad.stdout) == {"ok": False, "code": "SYMBOL_UNSUPPORTED_FORMAT", "message": "The file is not a zip archive."}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores directory permissions")
+def test_the_command_line_reports_an_unwritable_output_as_a_server_problem(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    profile, image = _profile(tmp_path), _raw_image(tmp_path)
+    locked.chmod(0o555)
+    try:
+        run = subprocess.run([sys.executable, "-m", "app.services.memory.linux_vol2_profile", str(profile), str(image), BANNER, str(locked / "out.json")], capture_output=True, check=True)
+    finally:
+        locked.chmod(0o755)
+    payload = json.loads(run.stdout)
+    assert payload["ok"] is False and payload["code"] == vol2.ENVIRONMENT_ERROR_CODE
+    assert "not with the profile" in payload["message"]
+    assert b"PermissionError" in run.stderr
 
 
 # --- volatility_legacy_linux: Volatility 3 on kernels before 2.6.29 ----------

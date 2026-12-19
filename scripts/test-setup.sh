@@ -12,7 +12,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 # .env. Run a copy from inside TMPDIR instead so every invocation below
 # is fully isolated from the real repo.
 mkdir -p "$TMPDIR/scripts"
-cp "$SCRIPT_DIR/setup.sh" "$SCRIPT_DIR/prepare_memory_storage_permissions.sh" "$TMPDIR/scripts/"
+cp "$SCRIPT_DIR/setup.sh" "$SCRIPT_DIR/prepare_memory_storage_permissions.sh" "$SCRIPT_DIR/sync-env-reference.sh" "$TMPDIR/scripts/"
 cp -R "$SCRIPT_DIR/lib" "$TMPDIR/scripts/"
 SETUP_SH="$TMPDIR/scripts/setup.sh"
 
@@ -123,7 +123,7 @@ fi
 # Test 11: --set-memory on/off rewrites only the memory keys of an existing .env
 memdir="$TMPDIR/memtoggle"
 mkdir -p "$memdir/scripts"
-cp "$SCRIPT_DIR/setup.sh" "$memdir/scripts/"
+cp "$SCRIPT_DIR/setup.sh" "$SCRIPT_DIR/sync-env-reference.sh" "$memdir/scripts/"
 cp -R "$SCRIPT_DIR/lib" "$memdir/scripts/"
 printf 'KAIRON_SESSION_SECRET=keep-me\nKAIRON_ENABLE_MEMORY=false\nMEMORY_ANALYSIS_ENABLED=false\nOTHER=1\n' > "$memdir/.env"
 chmod 600 "$memdir/.env"
@@ -140,6 +140,26 @@ bash "$memdir/scripts/setup.sh" --set-memory off --no-build --no-start > "$memdi
 assert_contains "set-memory off" "$memdir/.env" "^KAIRON_ENABLE_MEMORY=false$"
 assert_contains "set-memory off: uploads" "$memdir/.env" "^MEMORY_UPLOAD_ENABLED=false$"
 assert_exit "set-memory rejects other values" 2 "bash '$memdir/scripts/setup.sh' --set-memory maybe --no-build --no-start"
+
+# Test 12: every path that turns Memory on prepares all three shared host
+# directories -- data/linux-symbol-staging included, which Docker Engine on
+# Linux would otherwise create as root:root, unwritable by the memory-worker.
+assert_contains "setup prepares linux-symbol-staging" "$SETUP_SH" 'MEMORY_SYMBOL_STAGING_HOST_ROOT="\$ROOT_DIR/data/linux-symbol-staging"'
+prepare_block="$(sed -n '/^build_and_start() {/,/^}/p' "$SETUP_SH")"
+if grep -q 'MEMORY_EVIDENCE_HOST_ROOT=' <<<"$prepare_block" && grep -q 'MEMORY_OUTPUT_HOST_ROOT=' <<<"$prepare_block" \
+  && grep -q 'MEMORY_SYMBOL_STAGING_HOST_ROOT=' <<<"$prepare_block"; then
+  ((pass++)); echo "PASS: build_and_start passes all three memory host roots"
+else
+  ((fail++)); echo "FAIL: build_and_start passes all three memory host roots"
+fi
+for fn in do_upgrade do_set_memory; do
+  body="$(sed -n "/^${fn}() {/,/^}/p" "$SETUP_SH")"
+  if grep -q "build_and_start" <<<"$body"; then
+    ((pass++)); echo "PASS: $fn reaches build_and_start (memory storage preparation)"
+  else
+    ((fail++)); echo "FAIL: $fn reaches build_and_start (memory storage preparation)"
+  fi
+done
 
 echo ""
 echo "=== Results: $pass passed, $fail failed ==="

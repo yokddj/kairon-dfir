@@ -69,6 +69,10 @@ ip addr show eth0 | grep "inet " | awk '{print $2}' | cut -d/ -f1
 
 Make sure you're running the script from inside an Ubuntu/WSL2 terminal, not from PowerShell, CMD, or Git Bash.
 
+### Docker Engine inside WSL2 (instead of Docker Desktop)
+
+Docker Engine creates a missing bind-mount folder under `data/` as `root:root`. `./scripts/setup.sh` prepares the folders memory analysis shares with its worker (`data/evidence`, `data/memory-output`, `data/linux-symbol-staging`) before starting the containers; on an installation where Docker created one first, setup stops and prints the `sudo chgrp` / `chmod` command that fixes it. See [Linux memory symbols](../memory/linux_symbols.md#the-staging-folder-needs-the-shared-group).
+
 ### Slow performance
 
 If Docker operations are slow, ensure the repository and Docker data are stored on the WSL Linux filesystem, not on `/mnt/c/`.

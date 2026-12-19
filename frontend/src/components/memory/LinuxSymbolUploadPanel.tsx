@@ -201,6 +201,11 @@ export function LinuxSymbolUploadPanel({ caseId, evidenceId, architecture, uploa
       ) : result?.status === "unsupported" ? (
         <div className="mt-4 rounded-xl border border-amber/30 bg-amber/10 p-3 text-sm" data-testid="linux-symbol-result-unsupported">
           <p className="font-semibold text-amber">Unsupported symbol file.</p>
+          {result.reason ? (
+            <p className="mt-1 text-xs text-muted" data-testid="linux-symbol-result-reason">
+              {result.reason}
+            </p>
+          ) : null}
           <button
             type="button"
             onClick={handleChooseAnother}
@@ -213,6 +218,11 @@ export function LinuxSymbolUploadPanel({ caseId, evidenceId, architecture, uploa
       ) : result?.status === "validation_failed" ? (
         <div className="mt-4 rounded-xl border border-danger/30 bg-danger/10 p-3 text-sm" data-testid="linux-symbol-result-validation-failed">
           <p className="font-semibold text-danger">Could not validate this symbol file.</p>
+          {result.reason ? (
+            <p className="mt-1 text-xs text-muted" data-testid="linux-symbol-result-reason">
+              {result.reason}
+            </p>
+          ) : null}
           <button
             type="button"
             onClick={handleChooseAnother}

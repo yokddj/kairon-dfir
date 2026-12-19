@@ -3,7 +3,10 @@ set -eu
 
 # Prepares the host directories that Memory-capability containers
 # (memory-worker, experimental-worker) bind-mount and must be able to
-# write into as UID 10001 (see docker-compose.yml's `user: "10001:10001"`
+# read or write as UID 10001 -- data/evidence (read), data/memory-output
+# and data/linux-symbol-staging (read + write: the memory-worker deletes
+# the Linux ISF / Volatility 2 profile the backend staged there once it
+# has validated it) (see docker-compose.yml's `user: "10001:10001"`
 # and `group_add:`).
 #
 # The container's primary UID/GID stay fixed at 10001:10001 (baked into
@@ -34,6 +37,7 @@ set -eu
 # docker-compose's `group_add:` uses the exact same GID).
 evidence_root="${MEMORY_EVIDENCE_HOST_ROOT:-data/evidence}"
 output_root="${MEMORY_OUTPUT_HOST_ROOT:-data/memory-output}"
+symbol_staging_root="${MEMORY_SYMBOL_STAGING_HOST_ROOT:-data/linux-symbol-staging}"
 relative_evidence="${1:-}"
 
 # --- identity helpers ---------------------------------------------------
@@ -79,6 +83,33 @@ _is_owned_by_expected_user() {
   [ "$(_dir_owner_uid "$1")" = "$(_expected_uid)" ]
 }
 
+_dir_group_gid() {
+  ls -ldn "$1" | awk '{print $4}'
+}
+
+# Permission bits as `ls -l` prints them (without the type character)
+# for the octal modes this script uses.
+_mode_string() {
+  case "$1" in
+    2770) echo "rwxrws---" ;;
+    2750) echo "rwxr-s---" ;;
+    *) echo "" ;;
+  esac
+}
+
+# A directory someone else owns (typically root: Docker Engine on Linux
+# creates a missing bind-mount source as root:root before setup ever
+# prepared it) that an administrator has already given the shared group
+# and the expected mode -- e.g. with the recovery chgrp + chmod below --
+# works for the containers as it is. Accept it instead of demanding a
+# chown the unprivileged operator cannot do anyway.
+_already_shared() {
+  expected="$(_mode_string "$2")"
+  [ -n "$expected" ] \
+    && [ "$(_dir_group_gid "$1")" = "$shared_gid" ] \
+    && [ "$(ls -ld "$1" | cut -c2-10)" = "$expected" ]
+}
+
 # Ensures $1 exists and is group-owned by $shared_gid with the requested
 # mode, without ever changing its owner away from the expected operator
 # identity -- unless running as root via sudo, in which case a directory
@@ -95,6 +126,10 @@ prepare_shared_dir() {
   mkdir -p "$dir"
 
   if ! _is_owned_by_expected_user "$dir"; then
+    if ! _running_as_root && _already_shared "$dir" "$mode"; then
+      echo "NOTE: '$dir' is owned by $(_dir_owner_name "$dir"), but already has group $shared_gid and mode $mode; leaving it as it is." >&2
+      return 0
+    fi
     if _running_as_root && [ -n "${SUDO_UID:-}" ] && [ -n "${SUDO_GID:-}" ]; then
       # Root has unconditional privilege to fix this; repair ownership
       # to the expected (real, sudo-invoking) operator instead of
@@ -111,8 +146,10 @@ prepare_shared_dir() {
       echo "ERROR: Kairon Memory setup cannot use '$dir'." >&2
       echo "  Current owner: $(_dir_owner_name "$dir")" >&2
       echo "  Expected owner: $(_expected_user_label)" >&2
-      echo "  This usually happens after a previous setup run left it owned by the container UID (10001)." >&2
+      echo "  This usually happens when Docker Engine created it as root before setup prepared it" >&2
+      echo "  (Linux, WSL2), or after a previous setup run left it owned by the container UID (10001)." >&2
       echo "  Recovery command: sudo chown -R \"$(_expected_uid):$(_expected_gid)\" \"$dir\"" >&2
+      echo "  Or keep its owner and share it: sudo chgrp \"$shared_gid\" \"$dir\" && sudo chmod $mode \"$dir\"" >&2
       echo "  Re-run setup after that command completes." >&2
       exit 3
     fi
@@ -136,6 +173,9 @@ prepare_shared_dir() {
 main() {
   prepare_shared_dir "$evidence_root" 2750
   prepare_shared_dir "$output_root" 2770
+  # The backend (root) stages Linux symbol uploads here; the memory-worker
+  # (10001, shared group) must delete them after validation.
+  prepare_shared_dir "$symbol_staging_root" 2770
 
   if [ ! -w "$output_root" ]; then
     echo "ERROR: '$output_root' is still not writable after setup." >&2

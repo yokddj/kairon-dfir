@@ -240,11 +240,29 @@ def _outcome_from_job(job: MemoryEvidenceLinuxSymbolLink) -> LinuxSymbolValidati
 def _cleanup_staging(job: MemoryEvidenceLinuxSymbolLink) -> None:
     if not job.staging_path:
         return
-    try:
-        Path(job.staging_path).unlink(missing_ok=True)
-    except OSError:
-        logger.warning("failed to clean up Linux ISF staging file", extra={"job_id": job.id, "path": job.staging_path})
+    _unlink_staged(Path(job.staging_path), job_id=job.id)
     job.staging_path = None
+
+
+def _unlink_staged(path: Path, *, job_id: str) -> None:
+    """Delete a staged upload, never failing the job over it.
+
+    The memory-worker (UID 10001) can only delete what the backend (root)
+    staged when the host's data/linux-symbol-staging is group-writable by
+    MEMORY_EVIDENCE_SHARED_GID (scripts/prepare_memory_storage_permissions.sh);
+    a Docker-created root:root directory is not, which leaves the file behind.
+    """
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning(
+            "failed to clean up Linux ISF staging file %s: %s. The memory-worker needs write access to its"
+            " directory: give data/linux-symbol-staging the MEMORY_EVIDENCE_SHARED_GID group and mode 2770"
+            " (docs/memory/linux_symbols.md)",
+            path,
+            exc,
+            extra={"job_id": job_id, "path": str(path)},
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +318,7 @@ def execute_linux_symbol_validation(job_id: str, *, db: Session | None = None) -
             if converted is None:
                 _fail_job(db, job, outcome_status, outcome_reason)
                 return
-            staging_path.unlink(missing_ok=True)
+            _unlink_staged(staging_path, job_id=job.id)
             staging_path = converted
             job.staging_path = str(converted)
             db.commit()
@@ -333,14 +351,26 @@ def execute_linux_symbol_validation(job_id: str, *, db: Session | None = None) -
 def _convert_vol2_profile(
     profile_path: Path, evidence: Evidence, required_identity: LinuxSymbolIdentity | None, *, settings: Any
 ) -> tuple[Path | None, str, str]:
-    """Turn an uploaded Volatility 2 profile into an ISF next to it
-    (app.services.memory.linux_vol2_profile, in an isolated subprocess: it
-    parses an untrusted upload and reads the memory image). Returns
-    (isf path, "", "") or (None, outcome_status, reason)."""
+    """Turn an uploaded Volatility 2 profile into an ISF in the worker's own
+    temporary directory (app.services.memory.linux_vol2_profile, in an
+    isolated subprocess: it parses an untrusted upload and reads the memory
+    image). Returns (isf path, "", "") or (None, outcome_status, reason).
+
+    The ISF is not written next to the staged profile: that directory is a
+    host bind mount the backend writes as root, and whether this worker can
+    write there depends on how the host prepared it. It goes to a private
+    file in the system temporary directory instead (/tmp, the worker's own
+    tmpfs, sticky and world-writable; /app/data/tmp is mounted root-only
+    there), which only has to live until import_linux_isf() has copied it
+    into the cache.
+    """
     import json
+    import os
     import sys
+    import tempfile
 
     from app.services.memory.evidence_access import resolve_memory_evidence_path
+    from app.services.memory.linux_vol2_profile import ENVIRONMENT_ERROR_CODE
     from app.services.memory.subprocess_isolation import SubprocessIsolationTimeout, run_isolated
 
     # A zipped ISF needs no banner; a Volatility 2 profile without one is refused by the converter.
@@ -349,7 +379,13 @@ def _convert_vol2_profile(
         image_path = resolve_memory_evidence_path(evidence, settings=settings)
     except Exception:  # noqa: BLE001
         return None, STATUS_VALIDATION_FAILED, "The memory image could not be opened to check the profile against it."
-    output = profile_path.with_suffix(".json")
+    try:
+        handle, name = tempfile.mkstemp(prefix="linux-vol2-isf-", suffix=".json")
+    except OSError as exc:
+        logger.warning("volatility 2 profile conversion cannot create its output file: %s", exc)
+        return None, STATUS_VALIDATION_FAILED, _server_side_failure("its temporary file could not be created")
+    os.close(handle)
+    output = Path(name)
     argv = [sys.executable, "-m", "app.services.memory.linux_vol2_profile", str(profile_path), str(image_path), banner, str(output)]
     try:
         result = run_isolated(argv, timeout_seconds=VOL2_CONVERSION_TIMEOUT_SECONDS, termination_grace_seconds=5)
@@ -360,14 +396,36 @@ def _convert_vol2_profile(
         payload = json.loads(result.stdout.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         payload = {}
-    if result.returncode != 0 or not payload.get("ok") or not output.is_file():
-        output.unlink(missing_ok=True)
-        if result.returncode != 0 or not payload:
-            logger.warning("volatility 2 profile conversion failed", extra={"returncode": result.returncode, "stderr": result.stderr[:4096].decode("utf-8", "replace")})
-        code = str(payload.get("code") or "SYMBOL_PARSE_FAILED")
-        status = STATUS_UNSUPPORTED if code in _UNSUPPORTED_CODES else STATUS_INVALID if code == "SYMBOL_PROFILE_MISMATCH" else STATUS_VALIDATION_FAILED
-        return None, status, str(payload.get("message") or "The Volatility 2 profile could not be converted.")
-    return output, "", ""
+    if result.returncode == 0 and payload.get("ok") and output.is_file():
+        return output, "", ""
+    output.unlink(missing_ok=True)
+    stderr = result.stderr[-4096:].decode("utf-8", "replace").strip()
+    code = str(payload.get("code") or "")
+    if result.returncode != 0 or not payload:
+        # The converter answers every problem with the profile as JSON, so no
+        # answer means it crashed or was killed: a server problem.
+        logger.warning(
+            "volatility 2 profile conversion failed: exit code %s, stderr: %s",
+            result.returncode,
+            stderr or "(empty)",
+            extra={"returncode": result.returncode, "evidence_id": evidence.id},
+        )
+        return None, STATUS_VALIDATION_FAILED, _server_side_failure(f"the converter exited with code {result.returncode}")
+    if code == ENVIRONMENT_ERROR_CODE:
+        logger.warning("volatility 2 profile conversion failed on file access: %s", stderr or payload.get("message"), extra={"evidence_id": evidence.id})
+        return None, STATUS_VALIDATION_FAILED, str(payload.get("message") or _server_side_failure("a file could not be read or written"))
+    if stderr:
+        logger.warning("volatility 2 profile conversion rejected the profile (%s): %s", code or "no code", stderr, extra={"evidence_id": evidence.id})
+    code = code or "SYMBOL_PARSE_FAILED"
+    status = STATUS_UNSUPPORTED if code in _UNSUPPORTED_CODES else STATUS_INVALID if code == "SYMBOL_PROFILE_MISMATCH" else STATUS_VALIDATION_FAILED
+    return None, status, str(payload.get("message") or "The Volatility 2 profile could not be converted.")
+
+
+def _server_side_failure(detail: str) -> str:
+    return (
+        f"The server could not convert the profile: {detail}. This is a problem on the server, not with the"
+        " profile; the memory-worker log has the details."
+    )
 
 
 def _inspect_isolated(
@@ -403,7 +461,12 @@ def _inspect_isolated(
         return None, STATUS_VALIDATION_FAILED, "Linux ISF validation exceeded the configured time limit and was terminated."
 
     if result.returncode != 0:
-        logger.warning("linux ISF validation subprocess exited non-zero", extra={"returncode": result.returncode, "stderr": result.stderr[:4096].decode("utf-8", "replace")})
+        logger.warning(
+            "linux ISF validation subprocess exited with code %s, stderr: %s",
+            result.returncode,
+            result.stderr[-4096:].decode("utf-8", "replace").strip() or "(empty)",
+            extra={"returncode": result.returncode},
+        )
         return None, STATUS_VALIDATION_FAILED, "Linux ISF could not be validated."
     try:
         payload = json.loads(result.stdout.decode("utf-8"))
